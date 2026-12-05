@@ -5,7 +5,7 @@ HTML_PAGE = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sidecar — Spoiler-Free Reading Companion</title>
+  <title>PageLock — Spoiler-free book companion</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://code.iconify.design/iconify-icon/1.0.7/iconify-icon.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -77,8 +77,8 @@ HTML_PAGE = """<!DOCTYPE html>
           <iconify-icon icon="lucide:book-open" class="text-xl"></iconify-icon>
         </div>
         <div>
-          <div class="archivo font-bold tracking-tight text-lg leading-tight">Sidecar</div>
-          <div class="text-[11px] text-[#8F918F]">Spoiler-free reading companion</div>
+          <div class="archivo font-bold tracking-tight text-lg leading-tight">PageLock</div>
+          <div class="text-[11px] text-[#8F918F]">Spoiler-free book companion</div>
         </div>
       </div>
 
