@@ -263,7 +263,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <!-- Left Reader Pane -->
         <div>
           <div id="pdfReaderPane" class="sc-card soft-shadow hidden">
-            <div class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-[#EEEAE4]">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-3 pb-3 border-b border-[#EEEAE4]">
               <div class="flex items-center gap-2 text-xs">
                 <span class="font-bold text-[#30343B]">Current Page</span>
                 <button id="prevPdfPageBtn" class="spring rounded-full bg-[#F3EEE7] px-2.5 py-1 font-bold">-</button>
@@ -272,17 +272,24 @@ HTML_PAGE = """<!DOCTYPE html>
                 <button id="nextPdfPageBtn" class="spring rounded-full bg-[#F3EEE7] px-2.5 py-1 font-bold">+</button>
                 <button id="goPdfPageBtn" class="spring rounded-full bg-[#F3EEE7] px-3 py-1 font-semibold text-[#30343B]">Go</button>
               </div>
-              <div class="flex items-center gap-2">
-                <span id="pdfSavedToast" class="hidden rounded-full bg-[#E7F5EB] text-[#2F7A4A] px-3 py-1 text-[11px] font-bold">Saved!</span>
-                <button id="savePdfPageBtn" class="spring sc-btn-dark py-2">
-                  <iconify-icon icon="lucide:bookmark-check"></iconify-icon> Bookmark This Page
+              <span class="text-[11px] text-[#88877F]">Click a page's top-right ribbon or the floating button to bookmark</span>
+            </div>
+            <div id="pdfViewportWrap" style="position: relative;">
+              <div id="pdfScrollBox" class="h-[680px] overflow-y-auto rounded-2xl bg-[#EAE6DF] border border-[#DED8CE] p-4 space-y-4">
+                <div id="pdfPagesHost" class="flex flex-col items-center gap-4 pb-16"></div>
+              </div>
+              <iframe id="pdfFrame" title="PDF Reader" class="sc-reader-frame hidden"></iframe>
+
+              <!-- Floating bookmark overlay positioned over the bottom-right corner of the PDF page -->
+              <div style="position: absolute; bottom: 18px; right: 24px; z-index: 15; display: flex; align-items: center; gap: 8px;">
+                <span id="pdfSavedToast" class="hidden rounded-full bg-[#E7F5EB] text-[#2F7A4A] px-3 py-1.5 text-[11px] font-bold shadow-md border border-[#BCE2C6]">Saved!</span>
+                <button id="savePdfPageBtn" class="spring sc-btn-dark" style="padding: 10px 16px; box-shadow: 0 10px 26px rgba(48,52,59,.28); backdrop-filter: blur(8px);">
+                  <iconify-icon icon="lucide:bookmark-check"></iconify-icon>
+                  <span>Bookmark This Page</span>
+                  <span id="pdfBtnPageNum" style="opacity:.85; font-weight:600;">(p. 1)</span>
                 </button>
               </div>
             </div>
-            <div id="pdfScrollBox" class="h-[680px] overflow-y-auto rounded-2xl bg-[#EAE6DF] border border-[#DED8CE] p-4 space-y-4">
-              <div id="pdfPagesHost" class="flex flex-col items-center gap-4"></div>
-            </div>
-            <iframe id="pdfFrame" title="PDF Reader" class="sc-reader-frame hidden"></iframe>
           </div>
 
           <div id="cleanReaderPane" class="sc-card soft-shadow">
@@ -572,6 +579,17 @@ function showPdfSavedToast(msg) {
   el._hideTimer = setTimeout(() => el.classList.add("hidden"), 2600);
 }
 
+function syncPdfButtonState(currentPage) {
+  const p = Number(currentPage || document.getElementById("pdfPageInput").value || 1);
+  const pill = document.getElementById("pdfBtnPageNum");
+  const btn = document.getElementById("savePdfPageBtn");
+  if (pill) pill.textContent = `(p. ${p})`;
+  if (btn) {
+    const isAlreadySaved = Number(p) === Number(savedPageNum);
+    btn.style.background = isAlreadySaved ? "#2F7A4A" : "#30343B";
+  }
+}
+
 function updatePdfBookmarkHighlight() {
   document.querySelectorAll(".pdf-page-slot").forEach(slot => {
     const p = Number(slot.dataset.page);
@@ -579,10 +597,11 @@ function updatePdfBookmarkHighlight() {
     const isSaved = p === Number(savedPageNum);
     slot.style.outline = isSaved ? "3px solid #E57D5B" : "none";
     if (badge) {
-      badge.textContent = isSaved ? `Page ${p} · Bookmarked` : `Page ${p}`;
+      badge.textContent = isSaved ? `Page ${p} · Bookmarked ✓` : `Bookmark p. ${p}`;
       badge.style.background = isSaved ? "#E57D5B" : "rgba(48,52,59,.78)";
     }
   });
+  syncPdfButtonState();
 }
 
 async function renderPdfPageSlot(slot) {
@@ -668,7 +687,7 @@ async function initPdfViewer(bookId, startPage) {
       slot.style.width = `${estW}px`;
       slot.style.height = `${estH}px`;
       slot.innerHTML = `<span class="pdf-loading-label text-xs text-[#9B9993]">Page ${p}</span>`
-        + `<span class="pdf-slot-badge absolute top-2 right-2 rounded-full px-2.5 py-0.5 text-[10px] font-bold text-white" style="background:rgba(48,52,59,.78)">Page ${p}</span>`;
+        + `<button type="button" onclick="bookmarkPdfPage(${p})" class="pdf-slot-badge spring" style="position:absolute; top:10px; right:10px; border:0; border-radius:999px; padding:4px 10px; font-size:10.5px; font-weight:700; color:#fff; background:rgba(48,52,59,.78);">Bookmark p. ${p}</button>`;
       frag.appendChild(slot);
     }
     host.appendChild(frag);
@@ -690,6 +709,7 @@ async function initPdfViewer(bookId, startPage) {
       });
       if (best) {
         document.getElementById("pdfPageInput").value = best.target.dataset.page;
+        syncPdfButtonState(best.target.dataset.page);
       }
     }, {root: scrollBox, threshold: [0.25, 0.5, 0.75]});
 
@@ -709,6 +729,7 @@ function goToPdfPage(page, smooth = true) {
   const maxP = Math.max(readerTotalPages, 1);
   const clamped = Math.max(1, Math.min(maxP, Number(page) || 1));
   document.getElementById("pdfPageInput").value = clamped;
+  syncPdfButtonState(clamped);
   if (pdfDoc && !document.getElementById("pdfScrollBox").classList.contains("hidden")) {
     const slot = document.getElementById(`pdf-slot-${clamped}`);
     if (slot) {
@@ -929,10 +950,10 @@ document.getElementById("goPdfPageBtn").onclick = () => {
 document.getElementById("pdfPageInput").addEventListener("keydown", e => {
   if (e.key === "Enter") goToPdfPage(e.target.value, true);
 });
-document.getElementById("savePdfPageBtn").onclick = async () => {
+async function bookmarkPdfPage(pageNum) {
   const btn = document.getElementById("savePdfPageBtn");
   const maxP = Math.max(readerTotalPages, 1);
-  const page = Math.max(1, Math.min(maxP, Number(document.getElementById("pdfPageInput").value || 1)));
+  const page = Math.max(1, Math.min(maxP, Number(pageNum || document.getElementById("pdfPageInput").value || 1)));
   document.getElementById("pdfPageInput").value = page;
   btn.disabled = true;
   try {
@@ -945,7 +966,9 @@ document.getElementById("savePdfPageBtn").onclick = async () => {
   } finally {
     btn.disabled = false;
   }
-};
+}
+
+document.getElementById("savePdfPageBtn").onclick = () => bookmarkPdfPage(document.getElementById("pdfPageInput").value);
 
 document.getElementById("bookFile").onchange = e => {
   if (e.target.files.length) document.getElementById("selectedFileName").textContent = e.target.files[0].name;
