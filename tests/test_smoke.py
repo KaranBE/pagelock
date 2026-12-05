@@ -166,6 +166,17 @@ class KindleCompanionSmokeTests(unittest.TestCase):
         ):
             self.assertIn(marker, HTML_PAGE)
 
+        # Validate embedded JS syntax when Node is available
+        import re, shutil, subprocess
+        node_bin = shutil.which("node")
+        if node_bin:
+            m = re.search(r"<script>\s*(.*?)\s*</script>", HTML_PAGE, re.S)
+            self.assertIsNotNone(m)
+            js_file = Path(self.tmpdir.name) / "ui_check.js"
+            js_file.write_text(m.group(1), encoding="utf-8")
+            proc = subprocess.run([node_bin, "--check", str(js_file)], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, f"JS syntax error: {proc.stderr}")
+
         # Ensure internal PM/developer telemetry & test jargon stays hidden from end users.
         for internal in (
             "toc_edit_log",

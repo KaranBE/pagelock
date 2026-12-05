@@ -550,7 +550,7 @@ function escapeHtml(str) {
 function renderAnswerBoxContent(elId, text, links, dark = false) {
   const el = document.getElementById(elId);
   if (!el) return;
-  const lines = String(text || "").split("\n");
+  const lines = String(text || "").split("\\n");
   let bulletIdx = 0;
   const btnCls = dark
     ? "spring inline-flex items-center gap-1 rounded-full bg-[#41464E] hover:bg-[#E57D5B] text-[#FFAB88] hover:text-white px-2 py-0.5 text-[10px] font-bold shrink-0 border-0"
