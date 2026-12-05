@@ -91,7 +91,10 @@ def _extract_topics_and_tools(pack: dict[str, Any] | None, ch_chunks: list[dict[
     for c in ch_chunks:
         if c.get("has_code"):
             for m in re.finditer(r"\b([a-zA-Z_]\w*\.[a-zA-Z_]\w*|deque|heapq|Decimal|round|fnmatch|sorted|zip|yield)\b", c["text"]):
-                tok = f"`{m.group(1)}`"
+                sym = m.group(1)
+                if sym.lower().endswith((".txt", ".py", ".csv", ".json", ".xml", ".html", ".md", ".log")):
+                    continue
+                tok = f"`{sym}`"
                 if tok not in tools:
                     tools.append(tok)
                 if len(tools) >= 2:
