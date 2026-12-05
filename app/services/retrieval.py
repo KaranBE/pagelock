@@ -14,17 +14,20 @@ STOP_WORDS = {
     "the", "and", "for", "with", "that", "this", "from", "what", "when", "where",
     "which", "about", "does", "book", "earlier", "before", "after", "here", "there",
     "how", "why", "into", "between", "catch", "me", "up", "on", "read", "thing",
+    "recap", "prior", "chapter", "chapters", "concept", "concepts", "example", "examples",
+    "explain", "walk", "through", "find", "show", "keep", "reading", "far",
+    "work", "works", "using", "used", "use",
 }
 
 
 def classify_intent(query_text: str) -> str:
     """Classify reader request into one of the five PRD intent paths."""
     q = query_text.lower()
-    if any(k in q for k in ("catch me up", "recap", "break", "remind me", "forgot", "before i read")):
+    if any(k in q for k in ("catch me up", "recap", "break", "remind me", "forgot", "before i read", "prior chapter")):
         return "catchup_break_delta"
-    if any(k in q for k in ("listing", "code", "function", "snippet", "walk through", "walkthrough")):
+    if any(k in q for k in ("listing", "code", "function", "snippet", "walk through", "walkthrough", "example")):
         return "code_walkthrough"
-    if any(k in q for k in ("lock thing", "earlier thing", "that thing", "which one")):
+    if any(k in q for k in ("lock thing", "earlier thing", "that thing", "which one", "earlier concept", "find an earlier")):
         return "ambiguous_shorthand"
     if any(k in q for k in ("what is", "explain", "compare", "vs", "why avoid", "consensus", "mean")):
         return "concept_xray"
@@ -35,6 +38,11 @@ def _extract_keywords(query_text: str) -> list[str]:
     """Extract clean alphanumeric search tokens excluding stopwords."""
     tokens = re.findall(r"[a-zA-Z0-9_]{2,}", query_text.lower())
     return [t for t in tokens if t not in STOP_WORDS]
+
+
+def _is_front_matter_title(title: str) -> bool:
+    t = title.lower()
+    return any(w in t for w in ("front matter", "copyright", "table of contents", "preface", "index", "about the authors"))
 
 
 def get_bounded_chunks(
@@ -52,22 +60,93 @@ def get_bounded_chunks(
     keywords = _extract_keywords(query_text)
 
     if intent == "catchup_break_delta":
-        # Fetch recent prerequisite chunks strictly up to boundary, preferring distinct chapters.
-        rows = conn.execute(
+        # Pick representative non-code chunks from up to the last 3 chapters read (skipping front matter if content read).
+        packs = conn.execute(
             """
-            SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
-            FROM chunks
-            WHERE book_id = ? AND progress_pct_end <= ?
-            ORDER BY progress_pct_end DESC
-            LIMIT ?
+            SELECT chapter_num, title, progress_pct_start, progress_pct_end
+            FROM chapters
+            WHERE book_id = ? AND progress_pct_start <= ?
+            ORDER BY chapter_num ASC
             """,
-            (book_id, current_pct, limit),
+            (book_id, current_pct),
         ).fetchall()
-        chunks = [dict(r) for r in rows]
-        chunks.reverse()
-        return _build_retrieval_result(conn, book_id, current_pct, intent, keywords, chunks)
+        real_packs = [p for p in packs if not _is_front_matter_title(p["title"])]
+        target_packs = (real_packs or list(packs))[-3:]
+        selected_chunks: list[dict[str, Any]] = []
+        for p in target_packs:
+            row = conn.execute(
+                """
+                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                FROM chunks
+                WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ?
+                ORDER BY has_code ASC, progress_pct_end DESC
+                LIMIT 1
+                """,
+                (book_id, int(p["chapter_num"]), current_pct),
+            ).fetchone()
+            if row:
+                selected_chunks.append(dict(row))
+        if not selected_chunks:
+            rows = conn.execute(
+                """
+                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                FROM chunks
+                WHERE book_id = ? AND progress_pct_end <= ?
+                ORDER BY progress_pct_end DESC
+                LIMIT ?
+                """,
+                (book_id, current_pct, limit),
+            ).fetchall()
+            selected_chunks = [dict(r) for r in reversed(rows)]
+        return _build_retrieval_result(conn, book_id, current_pct, intent, keywords, selected_chunks)
 
-    # Normal Concept X-Ray / Code Walkthrough / Shorthand search via FTS5 strictly filtered in SQL.
+    if intent == "code_walkthrough":
+        code_matches: list[dict[str, Any]] = []
+        if keywords:
+            fts_query = " OR ".join(f'"{tok}"' for tok in keywords)
+            rows = conn.execute(
+                """
+                SELECT c.id, c.chapter_num, c.seq_idx, c.progress_pct_start, c.progress_pct_end,
+                       c.text, c.has_code, bm25(chunks_fts) AS rank
+                FROM chunks_fts
+                JOIN chunks c ON chunks_fts.rowid = c.id
+                WHERE chunks_fts MATCH ? AND c.book_id = ? AND c.progress_pct_end <= ? AND c.has_code = 1
+                ORDER BY CASE WHEN LENGTH(c.text) >= 60 THEN 0 ELSE 1 END ASC, rank ASC
+                LIMIT ?
+                """,
+                (fts_query, book_id, current_pct, limit),
+            ).fetchall()
+            code_matches = [dict(r) for r in rows]
+        if not code_matches:
+            rows = conn.execute(
+                """
+                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                FROM chunks
+                WHERE book_id = ? AND progress_pct_end <= ? AND has_code = 1
+                ORDER BY CASE WHEN LENGTH(text) >= 60 THEN 0 ELSE 1 END ASC, progress_pct_end DESC
+                LIMIT 3
+                """,
+                (book_id, current_pct),
+            ).fetchall()
+            code_matches = [dict(r) for r in rows]
+        if code_matches:
+            # Attach preceding prose context if available cleanly within boundary for better walkthroughs.
+            lead = code_matches[0]
+            ctx = conn.execute(
+                """
+                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                FROM chunks
+                WHERE book_id = ? AND chapter_num = ? AND seq_idx < ? AND has_code = 0 AND progress_pct_end <= ?
+                ORDER BY seq_idx DESC
+                LIMIT 1
+                """,
+                (book_id, int(lead["chapter_num"]), int(lead["seq_idx"]), current_pct),
+            ).fetchone()
+            if ctx:
+                code_matches = [code_matches[0], dict(ctx)]
+            return _build_retrieval_result(conn, book_id, current_pct, intent, keywords, code_matches)
+
+    # Normal Concept X-Ray / Shorthand search via FTS5 strictly filtered in SQL (prose explanations first).
     fts_matches: list[dict[str, Any]] = []
     if keywords:
         fts_query = " OR ".join(f'"{tok}"' for tok in keywords)
@@ -78,36 +157,62 @@ def get_bounded_chunks(
             FROM chunks_fts
             JOIN chunks c ON chunks_fts.rowid = c.id
             WHERE chunks_fts MATCH ? AND c.book_id = ? AND c.progress_pct_end <= ?
-            ORDER BY rank ASC
+            ORDER BY c.has_code ASC, rank ASC
             LIMIT ?
             """,
             (fts_query, book_id, current_pct, limit),
         ).fetchall()
         fts_matches = [dict(r) for r in rows]
 
-    # Disambiguation: on vague shorthand asks, gather lock/mvcc candidates and keep top-2 from distinct chapters.
+    # Disambiguation: on lock/shorthand queries check 2PL/MVCC candidates; otherwise surface distinct early chapter concepts.
     if intent == "ambiguous_shorthand":
-        rows = conn.execute(
-            """
-            SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
-            FROM chunks
-            WHERE book_id = ? AND progress_pct_end <= ?
-              AND (LOWER(text) LIKE '%two-phase locking%' OR LOWER(text) LIKE '%mvcc%' OR LOWER(text) LIKE '%lock%')
-            ORDER BY CASE WHEN LOWER(text) LIKE '%mvcc%' OR LOWER(text) LIKE '%two-phase locking%' THEN 0 ELSE 1 END ASC,
-                     progress_pct_end ASC
-            LIMIT 6
-            """,
-            (book_id, current_pct),
-        ).fetchall()
         distinct: list[dict[str, Any]] = []
         seen_ch: set[int] = set()
-        for r in rows:
-            ch_num = int(r["chapter_num"])
-            if ch_num not in seen_ch:
-                distinct.append(dict(r))
-                seen_ch.add(ch_num)
-            if len(distinct) == 2:
-                break
+        want_locks = "lock" in query_text.lower()
+        if want_locks:
+            rows = conn.execute(
+                """
+                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                FROM chunks
+                WHERE book_id = ? AND progress_pct_end <= ?
+                  AND (LOWER(text) LIKE '%two-phase locking%' OR LOWER(text) LIKE '%mvcc%' OR LOWER(text) LIKE '%lock%')
+                ORDER BY CASE WHEN LOWER(text) LIKE '%mvcc%' OR LOWER(text) LIKE '%two-phase locking%' THEN 0 ELSE 1 END ASC,
+                         progress_pct_end ASC
+                LIMIT 6
+                """,
+                (book_id, current_pct),
+            ).fetchall()
+            for r in rows:
+                ch_num = int(r["chapter_num"])
+                if ch_num not in seen_ch:
+                    distinct.append(dict(r))
+                    seen_ch.add(ch_num)
+                if len(distinct) == 2:
+                    break
+        if not distinct:
+            packs = conn.execute(
+                "SELECT chapter_num, title FROM chapters WHERE book_id = ? AND progress_pct_start <= ? ORDER BY chapter_num ASC",
+                (book_id, current_pct),
+            ).fetchall()
+            content_chs = [int(p["chapter_num"]) for p in packs if not _is_front_matter_title(p["title"])]
+            fallback_rows = conn.execute(
+                """
+                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                FROM chunks
+                WHERE book_id = ? AND progress_pct_end <= ? AND has_code = 0 AND LENGTH(text) >= 60
+                ORDER BY progress_pct_end ASC
+                """,
+                (book_id, current_pct),
+            ).fetchall()
+            for r in fallback_rows:
+                ch_num = int(r["chapter_num"])
+                if content_chs and ch_num not in content_chs:
+                    continue
+                if ch_num not in seen_ch or len(content_chs) == 1:
+                    distinct.append(dict(r))
+                    seen_ch.add(ch_num)
+                if len(distinct) == 2:
+                    break
         if distinct:
             fts_matches = sorted(distinct, key=lambda c: float(c["progress_pct_end"]))
 
@@ -143,7 +248,14 @@ def _build_retrieval_result(
     unmet_distinctive = [t for t in distinctive_terms if t not in joined_text]
 
     insufficient = False
-    if intent != "catchup_break_delta":
+    if intent == "catchup_break_delta":
+        insufficient = len(chunks) == 0 and len(packs) == 0
+    elif intent in {"code_walkthrough", "ambiguous_shorthand"}:
+        if not chunks:
+            insufficient = True
+        elif unmet_distinctive:
+            insufficient = True
+    else:
         if not chunks:
             insufficient = True
         elif unmet_distinctive:
@@ -354,3 +466,78 @@ def update_toc_boundary(conn: sqlite3.Connection, book_id: int, chapter_num: int
     )
     conn.commit()
     return {"chapter_num": chapter_num, "old_pct_end": old_end, "new_pct_end": clamped_end}
+
+
+def build_book_suggestions(conn: sqlite3.Connection, book_id: int) -> dict[str, str]:
+    """Generate 3 book-grounded quick queries constrained to the reader's bookmark."""
+    prog = conn.execute(
+        "SELECT current_chapter, current_pct FROM progress_state WHERE book_id = ?",
+        (book_id,),
+    ).fetchone()
+    if not prog:
+        return {
+            "recap": "Recap prior chapter",
+            "concept": "Find an earlier concept",
+            "code": "Explain code example",
+        }
+    current_pct = float(prog["current_pct"])
+    current_ch = int(prog["current_chapter"])
+
+    packs = conn.execute(
+        """
+        SELECT chapter_num, title, static_summary
+        FROM chapters
+        WHERE book_id = ? AND progress_pct_start <= ?
+        ORDER BY chapter_num ASC
+        """,
+        (book_id, current_pct),
+    ).fetchall()
+    content_packs = [p for p in packs if not _is_front_matter_title(p["title"])]
+    recap_pack = content_packs[-2] if len(content_packs) >= 2 else (content_packs[-1] if content_packs else (packs[-1] if packs else None))
+
+    if recap_pack:
+        recap_q = f"Recap {recap_pack['title']} before I keep reading."
+    else:
+        recap_q = f"Catch me up through Chapter {current_ch}."
+
+    # Pick an earlier concept query grounded in the book's read content.
+    has_locks = conn.execute(
+        """
+        SELECT 1 FROM chunks
+        WHERE book_id = ? AND progress_pct_end <= ?
+          AND (LOWER(text) LIKE '%two-phase locking%' OR LOWER(text) LIKE '%mvcc%')
+        LIMIT 1
+        """,
+        (book_id, current_pct),
+    ).fetchone()
+    if has_locks:
+        concept_q = "What's that lock thing from earlier?"
+    elif content_packs:
+        first_ch = content_packs[0]
+        concept_q = f"Find an earlier concept from {first_ch['title']}"
+    else:
+        concept_q = "Find an earlier concept from what I've read"
+
+    # Pick latest bounded code example up to current_pct.
+    code_row = conn.execute(
+        """
+        SELECT chapter_num, text
+        FROM chunks
+        WHERE book_id = ? AND progress_pct_end <= ? AND has_code = 1
+        ORDER BY progress_pct_end DESC
+        LIMIT 1
+        """,
+        (book_id, current_pct),
+    ).fetchone()
+    if code_row:
+        ch_match = next((p["title"] for p in packs if int(p["chapter_num"]) == int(code_row["chapter_num"])), f"Ch. {code_row['chapter_num']}")
+        def_match = re.search(r"def\s+([a-zA-Z_]\w*)|from\s+[\w.]+\s+import\s+([a-zA-Z_]\w*)", code_row["text"])
+        symbol = next((g for g in def_match.groups() if g), None) if def_match else None
+        if symbol:
+            code_q = f"Explain the {symbol} code example in {ch_match}"
+        else:
+            code_q = f"Explain the code example from {ch_match}"
+    else:
+        code_q = "Explain an earlier code example"
+
+    return {"recap": recap_q, "concept": concept_q, "code": code_q}

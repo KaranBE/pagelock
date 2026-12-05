@@ -15,6 +15,7 @@ from app.db import get_connection, init_db, utc_now_iso
 from app.services.ingest import IngestionError, ingest_uploaded_book
 from app.services.llm import synthesize_answer
 from app.services.retrieval import (
+    build_book_suggestions,
     get_book_reader_payload,
     get_bounded_chunks,
     update_progress,
@@ -48,6 +49,7 @@ def handle_api(
                     **dict(b),
                     "progress": dict(prog) if prog else {"current_chapter": 1, "current_pct": 0.0},
                     "chapters": [dict(c) for c in chs],
+                    "suggestions": build_book_suggestions(conn, bid),
                 }
             )
         return 200, {"books": books}
@@ -248,7 +250,29 @@ def make_handler(db_path: Path | None = None):
             self.wfile.write(raw)
 
         def do_POST(self) -> None:
+            clean_path = self.path.split("?")[0]
+            if clean_path == "/api/v1/books/raw":
+                self._handle_raw_upload()
+                return
             self._dispatch("POST")
+
+        def _handle_raw_upload(self) -> None:
+            from urllib.parse import unquote
+
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            filename = unquote(self.headers.get("X-Filename", "")).strip()
+            if not filename or not raw_body:
+                self._send_json(400, {"error": "Both X-Filename header and file body are required."})
+                return
+            conn = get_connection(db_path)
+            try:
+                res = ingest_uploaded_book(conn, filename, raw_body)
+                self._send_json(201, res)
+            except (IngestionError, ValueError) as exc:
+                self._send_json(400, {"error": str(exc)})
+            finally:
+                conn.close()
 
         def do_PATCH(self) -> None:
             self._dispatch("PATCH")

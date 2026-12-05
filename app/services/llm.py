@@ -20,16 +20,36 @@ def _trim_to_word_budget(text: str, max_words: int = 60) -> str:
 
 
 def _summarize_chunk_snippet(chunk: dict[str, Any], max_words: int = 24) -> str:
-    """Create a concise one-line summary directly from bounded chunk text."""
+    """Create a concise, readable one-line summary directly from bounded chunk text."""
     raw = chunk["text"]
+    ch_num = chunk["chapter_num"]
     if chunk["has_code"]:
-        lines = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("```")]
-        preview = lines[0].lstrip("# ") if lines else "Code listing"
-        return f"`{preview[:90]}` [Ch. {chunk['chapter_num']}]"
-    first_sent = re.split(r"(?<=[.!?])\s+", raw.strip())[0]
-    words = first_sent.split()[:max_words]
-    suffix = "..." if len(first_sent.split()) > max_words else ""
-    return f"{' '.join(words)}{suffix} [Ch. {chunk['chapter_num']}]"
+        lines = [
+            ln.strip()
+            for ln in raw.splitlines()
+            if ln.strip() and not ln.strip().startswith("```")
+        ]
+        # Skip leading bare REPL output tokens (e.g. 'ACME', '>>>') to show the meaningful statement.
+        meaningful = next(
+            (ln for ln in lines if ln != ">>>" and not re.fullmatch(r"['\"].{1,12}['\"]|\d+", ln)),
+            lines[0] if lines else "Code example",
+        )
+        fn_match = re.search(r"def\s+([a-zA-Z_]\w*\([^)]*\))", raw)
+        imp_match = re.search(r"(from\s+[\w.]+\s+import\s+[\w,\s]+)", raw)
+        if fn_match:
+            hint = f"Defines `{fn_match.group(1)}` — `{meaningful.lstrip('# ')[:70]}`"
+        elif imp_match:
+            hint = f"Uses `{imp_match.group(1)}` — `{meaningful.lstrip('# ')[:70]}`"
+        else:
+            hint = f"`{meaningful.lstrip('# ')[:85]}`"
+        return f"{hint} [Ch. {ch_num}]"
+
+    clean = re.sub(r"\s+", " ", raw).strip()
+    sents = re.split(r"(?<=[.!?])\s+", clean)
+    chosen = next((s for s in sents if len(s.split()) >= 5), sents[0] if sents else clean)
+    words = chosen.split()[:max_words]
+    suffix = "..." if len(chosen.split()) > max_words else ""
+    return f"{' '.join(words)}{suffix} [Ch. {ch_num}]"
 
 
 def _deterministic_synthesis(
@@ -40,6 +60,7 @@ def _deterministic_synthesis(
 ) -> dict[str, Any]:
     """Deterministic zero-spoiler synthesis used when FAKE_LLM=1 or API unavailable."""
     chunks = retrieval["chunks"]
+    packs = retrieval.get("chapter_packs") or []
     intent = retrieval["intent"]
 
     if retrieval["insufficient_within_boundary"]:
@@ -60,17 +81,30 @@ def _deterministic_synthesis(
         bullets = [f"- {_summarize_chunk_snippet(c, max_words=18)}" for c in chunks[:2]]
         ans = "Two earlier concepts match within your boundary:\n" + "\n".join(bullets)
     elif intent == "catchup_break_delta":
-        selected: list[dict[str, Any]] = []
-        seen_ch: set[int] = set()
-        for c in reversed(chunks):
-            if c["chapter_num"] not in seen_ch:
-                selected.append(c)
-                seen_ch.add(c["chapter_num"])
-            if len(selected) == 2:
-                break
-        selected.reverse()
-        bullets = [f"- {_summarize_chunk_snippet(c, max_words=20)}" for c in selected]
+        # Prefer chapter pack topic summaries aligned to retrieved bounded chapters.
+        pack_by_ch = {int(p["chapter_num"]): p for p in packs}
+        seen_ch: list[int] = []
+        for c in chunks:
+            ch_n = int(c["chapter_num"])
+            if ch_n not in seen_ch:
+                seen_ch.append(ch_n)
+        bullets: list[str] = []
+        for ch_n in seen_ch[-2:]:
+            pack = pack_by_ch.get(ch_n)
+            if pack and pack.get("static_summary"):
+                summary_words = pack["static_summary"].split()[:22]
+                bullets.append(f"- {' '.join(summary_words)} [Ch. {ch_n}]")
+            else:
+                ch_chunk = next(c for c in chunks if int(c["chapter_num"]) == ch_n)
+                bullets.append(f"- {_summarize_chunk_snippet(ch_chunk, max_words=20)}")
         ans = f"Catch-up up to Ch. {current_chapter} ({current_pct:.0f}%):\n" + "\n".join(bullets)
+    elif intent == "code_walkthrough":
+        code_chunk = next((c for c in chunks if c.get("has_code")), chunks[0])
+        prose_chunk = next((c for c in chunks if not c.get("has_code")), None)
+        bullets = [f"- {_summarize_chunk_snippet(code_chunk, max_words=22)}"]
+        if prose_chunk:
+            bullets.append(f"- Context: {_summarize_chunk_snippet(prose_chunk, max_words=24)}")
+        ans = f"Code walkthrough up to Ch. {current_chapter} ({current_pct:.0f}%):\n" + "\n".join(bullets)
     else:
         bullets = [f"- {_summarize_chunk_snippet(c, max_words=22)}" for c in chunks[:2]]
         ans = "\n".join(bullets)

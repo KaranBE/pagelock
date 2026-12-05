@@ -238,6 +238,54 @@ class KindleCompanionSmokeTests(unittest.TestCase):
         s_del, _ = handle_api(self.conn, "DELETE", f"/api/v1/books/{bid}")
         self.assertEqual(s_del, 200)
 
+    def test_quick_actions_recap_concept_code_and_suggestions(self) -> None:
+        md = (
+            "# Data Structures and Algorithms\n\n"
+            "Unpacking any sequence into variables works cleanly with iterables.\n\n"
+            "```python\n"
+            "from collections import deque\n"
+            "def search_history(lines, pattern):\n"
+            "    return deque(lines, maxlen=5)\n"
+            "```\n\n"
+            "# Strings and Text\n\n"
+            "Regular expressions and text normalization keep string parsing clean.\n\n"
+            "```python\n"
+            "import re\n"
+            "tokens = re.split(r'[;,]', text)\n"
+            "```\n"
+        )
+        _, up = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/books",
+            {"filename": "cookbook_mini.md", "content_base64": base64.b64encode(md.encode()).decode()},
+        )
+        bid = up["book_id"]
+        handle_api(self.conn, "POST", f"/api/v1/books/{bid}/progress", {"current_pct": 100.0, "input_mode": "pill"})
+
+        _, books_res = handle_api(self.conn, "GET", "/api/v1/books")
+        book = next(b for b in books_res["books"] if b["id"] == bid)
+        self.assertIn("suggestions", book)
+        self.assertIn("Data Structures", book["suggestions"]["recap"])
+
+        # 1) Recap prior chapter
+        _, r_recap = handle_api(self.conn, "POST", f"/api/v1/books/{bid}/query", {"query": book["suggestions"]["recap"]})
+        self.assertEqual(r_recap["intent_type"], "catchup_break_delta")
+        self.assertFalse(r_recap["insufficient_within_boundary"])
+        self.assertIn("Data Structures", r_recap["answer_text"])
+
+        # 2) Find an earlier concept
+        _, r_concept = handle_api(self.conn, "POST", f"/api/v1/books/{bid}/query", {"query": "Find an earlier concept"})
+        self.assertEqual(r_concept["intent_type"], "ambiguous_shorthand")
+        self.assertFalse(r_concept["insufficient_within_boundary"])
+        self.assertGreaterEqual(len(r_concept["citations"]), 1)
+
+        # 3) Explain code example
+        _, r_code = handle_api(self.conn, "POST", f"/api/v1/books/{bid}/query", {"query": "Explain code example"})
+        self.assertEqual(r_code["intent_type"], "code_walkthrough")
+        self.assertFalse(r_code["insufficient_within_boundary"])
+        self.assertTrue(any(c["chapter_num"] in {1, 2} for c in r_code["citations"]))
+
 
 if __name__ == "__main__":
     unittest.main()

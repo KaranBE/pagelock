@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import re
 import sqlite3
 import time
@@ -193,8 +194,179 @@ def _parse_epub_bytes(raw_bytes: bytes, fallback_title: str) -> tuple[str, str, 
         return title, author, chapters
 
 
+_PDF_CODE_LINE_RE = re.compile(
+    r"^(?:>>>|\.\.\.\s|def\s+\w+|class\s+\w+|import\s+\w+|from\s+\S+\s+import\s+|"
+    r"if\s+__name__|return\b|yield\b|raise\b|try:|except\b|finally:|with\s+.+\s+as\s+|"
+    r"@\w+|#\s|Traceback\s*\(|  File \"<)"
+)
+_PDF_HEADING_LINE_RE = re.compile(
+    r"^(?:Chapter\s+\d+\b.*|CHAPTER\s+\d+\b.*|\d+\.\d+\.?\s+[A-Z].*|Problem|Solution|Discussion|See Also)$"
+)
+_PDF_PROSE_START_RE = re.compile(r"^[A-Z][a-z]")
+
+
+def _clean_pdf_title(raw_title: str) -> str:
+    """Normalize whitespace and non-breaking spaces in PDF outline titles."""
+    return re.sub(r"\s+", " ", str(raw_title or "")).strip()
+
+
+def _is_pdf_code_line(line: str, in_repl: bool = False) -> bool:
+    """Identify code / REPL lines extracted from technical PDFs."""
+    s = line.strip()
+    if not s:
+        return False
+    if _PDF_HEADING_LINE_RE.match(s):
+        return False
+    if _PDF_CODE_LINE_RE.match(s):
+        return True
+    if line.startswith("    ") and len(s) >= 2:
+        return True
+    if s.startswith(("{", "}", "];", ");")) or s.endswith((";", "{")):
+        return True
+    if re.match(r"^[a-zA-Z_][a-zA-Z0-9_,\s*\[\]]{0,32}\s*=\s*[^=]", s) and len(s) < 90:
+        return True
+    if in_repl:
+        # Short REPL outputs (e.g. 'ACME', 2012, [10, 7, 4], deque([...])) stay inside the code block.
+        if len(s) < 42 and not (_PDF_PROSE_START_RE.match(s) and s.endswith((".", ":", "?", "‐", "-"))):
+            return True
+    return False
+
+
+def _segment_pdf_page(text: str) -> list[tuple[str, bool]]:
+    """Split a PDF page's raw lines into clean prose paragraphs and atomic code blocks."""
+    lines = text.splitlines()
+    segments: list[tuple[str, bool]] = []
+    prose_lines: list[str] = []
+    code_lines: list[str] = []
+    in_repl = False
+
+    def flush_prose() -> None:
+        if prose_lines:
+            joined = " ".join(prose_lines).strip()
+            prose_lines.clear()
+            if len(joined) >= 20:
+                segments.append((joined, False))
+
+    def flush_code() -> None:
+        nonlocal in_repl
+        if code_lines:
+            block = "\n".join(code_lines).strip()
+            code_lines.clear()
+            if block:
+                segments.append((f"```\n{block}\n```", True))
+        in_repl = False
+
+    for raw_line in lines:
+        line = raw_line.rstrip()
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if _PDF_HEADING_LINE_RE.match(stripped):
+            flush_code()
+            flush_prose()
+            segments.append((stripped, False))
+            continue
+
+        if _is_pdf_code_line(line, in_repl=in_repl):
+            flush_prose()
+            code_lines.append(line)
+            if stripped.startswith((">>>", "... ")):
+                in_repl = True
+            continue
+
+        flush_code()
+        if prose_lines and prose_lines[-1].endswith(("‐", "-")) and stripped[0].islower():
+            prose_lines[-1] = prose_lines[-1][:-1] + stripped
+        else:
+            prose_lines.append(stripped)
+            if sum(len(x) for x in prose_lines) >= 500 and stripped.endswith((".", "!", "?")):
+                flush_prose()
+
+    flush_code()
+    flush_prose()
+    return segments
+
+
+def _collect_outline_chapters(reader: PdfReader, total_pages: int) -> list[tuple[str, list[int], list[str]]]:
+    """Build (title, page_indices_0idx, subtopics) from PDF bookmarks or headings, excluding TOC/Index."""
+    outline = getattr(reader, "outline", None) or []
+    entries: list[tuple[str, int, list[str]]] = []
+
+    for idx, item in enumerate(outline):
+        if isinstance(item, list):
+            continue
+        title = _clean_pdf_title(getattr(item, "title", ""))
+        if not title:
+            continue
+        try:
+            page_0 = int(reader.get_destination_page_number(item))
+        except Exception:
+            continue
+        subtopics: list[str] = []
+        if idx + 1 < len(outline) and isinstance(outline[idx + 1], list):
+            for child in outline[idx + 1]:
+                if not isinstance(child, list):
+                    ct = _clean_pdf_title(getattr(child, "title", ""))
+                    if ct:
+                        subtopics.append(ct)
+        entries.append((title, max(0, min(page_0, total_pages - 1)), subtopics))
+
+    if len(entries) >= 2:
+        entries.sort(key=lambda e: e[1])
+        raw_ranges: list[tuple[str, list[int], list[str]]] = []
+        for i, (title, start_p, subs) in enumerate(entries):
+            end_p = entries[i + 1][1] if i + 1 < len(entries) else total_pages
+            low = title.lower()
+            if end_p <= start_p or "table of contents" in low or low == "index":
+                continue
+            raw_ranges.append((title, list(range(start_p, end_p)), subs))
+
+        first_real_idx = next(
+            (i for i, (t, _, _) in enumerate(raw_ranges) if re.match(r"^(?:chapter|part|\d+\.)", t, re.I)),
+            0,
+        )
+        if first_real_idx >= 2:
+            front_subs = [r[0] for r in raw_ranges[:first_real_idx]]
+            front_pages = [p for r in raw_ranges[:first_real_idx] for p in r[1]]
+            ranges = [("Front Matter & Preface", front_pages, front_subs)] + raw_ranges[first_real_idx:]
+        else:
+            ranges = raw_ranges
+        if ranges:
+            return ranges
+
+    # Fallback 1: scan page beginnings for "Chapter N" markers.
+    heading_starts: list[tuple[str, int]] = []
+    for p_idx, page in enumerate(reader.pages):
+        txt = (page.extract_text() or "").strip()
+        first_line = _clean_pdf_title(txt.splitlines()[0]) if txt else ""
+        if re.match(r"^(?:Chapter|CHAPTER)\s+\d+\b", first_line):
+            heading_starts.append((first_line[:90], p_idx))
+    if len(heading_starts) >= 2:
+        if heading_starts[0][1] > 0:
+            heading_starts.insert(0, ("Front Matter", 0))
+        return [
+            (
+                t,
+                list(range(sp, heading_starts[i + 1][1] if i + 1 < len(heading_starts) else total_pages)),
+                [],
+            )
+            for i, (t, sp) in enumerate(heading_starts)
+            if (heading_starts[i + 1][1] if i + 1 < len(heading_starts) else total_pages) > sp
+        ]
+
+    # Fallback 2: balanced page sections (~12 max for huge un-bookmarked PDFs).
+    pages_per_section = 1 if total_pages <= 5 else max(5, math.ceil(total_pages / 12))
+    out: list[tuple[str, list[int], list[str]]] = []
+    for start in range(0, total_pages, pages_per_section):
+        end = min(start + pages_per_section, total_pages)
+        num = len(out) + 1
+        label = f"p. {start + 1}" if start + 1 == end else f"pp. {start + 1}–{end}"
+        out.append((f"Section {num} ({label})", list(range(start, end)), []))
+    return out
+
+
 def _parse_pdf_bytes(raw_bytes: bytes, fallback_title: str) -> tuple[str, str, list[dict[str, Any]], int]:
-    """Extract searchable PDF pages with per-chunk page numbers and reject scanned PDFs."""
+    """Extract searchable PDF chapters (from outline/headings) and code-aware chunks."""
     try:
         reader = PdfReader(io.BytesIO(raw_bytes))
     except Exception as exc:
@@ -203,45 +375,41 @@ def _parse_pdf_bytes(raw_bytes: bytes, fallback_title: str) -> tuple[str, str, l
     if getattr(reader, "is_encrypted", False):
         raise IngestionError("Encrypted/DRM PDF rejected: only unlocked searchable PDFs are supported.")
 
-    page_texts: list[str] = []
-    for page in reader.pages:
-        page_texts.append((page.extract_text() or "").strip())
+    meta = getattr(reader, "metadata", None) or {}
+    meta_title = _clean_pdf_title(meta.get("/Title", "")) if isinstance(meta, dict) else ""
+    meta_author = _clean_pdf_title(meta.get("/Author", "")) if isinstance(meta, dict) else ""
+    book_title = meta_title or fallback_title
+    book_author = meta_author or "PDF Author"
 
+    page_texts: list[str] = [(page.extract_text() or "").strip() for page in reader.pages]
     total_pages = len(page_texts)
-    total_chars = sum(len(p) for p in page_texts)
-    avg_chars = total_chars / max(total_pages, 1)
+    avg_chars = sum(len(p) for p in page_texts) / max(total_pages, 1)
     if avg_chars < 50:
         raise IngestionError(
             "Scanned or image-only PDF detected (<50 extractable chars/page). Run OCR first or upload DRM-free EPUB."
         )
 
+    chapter_ranges = _collect_outline_chapters(reader, total_pages)
     chapters: list[dict[str, Any]] = []
-    pages_per_section = 1 if total_pages <= 5 else 5
-    for start in range(0, total_pages, pages_per_section):
-        end = min(start + pages_per_section, total_pages)
+    for title, page_indices, subtopics in chapter_ranges:
         section_chunks: list[tuple[str, bool, int]] = []
-        for p_idx in range(start, end):
+        for p_idx in page_indices:
             txt = page_texts[p_idx]
             if not txt:
                 continue
-            paras = [
-                (p.strip(), "def " in p or "{" in p)
-                for p in re.split(r"\n{2,}", txt)
-                if len(p.strip()) >= 25
-            ]
-            for c_text, has_code in _chunk_segments(paras or [(txt, False)]):
+            segs = _segment_pdf_page(txt)
+            for c_text, has_code in _chunk_segments(segs or [(txt, False)]):
                 section_chunks.append((c_text, has_code, p_idx + 1))
         if section_chunks:
-            ch_num = len(chapters) + 1
-            page_label = f"p. {start + 1}" if start + 1 == end else f"pp. {start + 1}–{end}"
             chapters.append(
                 {
-                    "chapter_num": ch_num,
-                    "title": f"Section {ch_num} ({page_label})",
+                    "chapter_num": len(chapters) + 1,
+                    "title": title,
+                    "subtopics": subtopics,
                     "chunks": section_chunks,
                 }
             )
-    return fallback_title, "PDF Author", chapters, total_pages
+    return book_title, book_author, chapters, total_pages
 
 
 def _parse_text_bytes(raw_bytes: bytes, fallback_title: str) -> tuple[str, str, list[dict[str, Any]]]:
@@ -267,59 +435,33 @@ def _parse_text_bytes(raw_bytes: bytes, fallback_title: str) -> tuple[str, str, 
     return fallback_title, "Local Notes", chapters
 
 
-def ingest_uploaded_book(conn: sqlite3.Connection, filename: str, raw_bytes: bytes) -> dict[str, Any]:
-    """Validate, parse, chunk, progress-stamp, and persist a DRM-free book."""
-    t0 = time.monotonic()
-    if len(raw_bytes) > MAX_UPLOAD_BYTES:
-        raise IngestionError("File exceeds 50 MB prototype limit.")
-    ext = Path(filename).suffix.lower()
-    if ext in DRM_EXTENSIONS:
-        raise IngestionError(
-            f"Unsupported DRM format ({ext}). Only DRM-free EPUB/PDF/Markdown files are allowed."
-        )
-    if ext not in SUPPORTED_EXTENSIONS:
-        raise IngestionError(f"Unsupported format ({ext}). Upload .epub, .pdf, .md, or .txt.")
+def _build_chapter_summary(ch: dict[str, Any]) -> str:
+    """Create a concise, topic-grounded Static Chapter-Pack summary without code noise."""
+    subtopics = [str(s).strip() for s in ch.get("subtopics") or [] if str(s).strip()]
+    if subtopics:
+        joined = "; ".join(subtopics[:4])
+        if len(joined) > 190:
+            joined = joined[:187].rsplit(" ", 1)[0] + "..."
+        return f"Ch. {ch['chapter_num']} ({ch['title']}): {joined}"
 
-    stem = Path(filename).stem.replace("_", " ").strip() or "Untitled Book"
-    total_pages = 0
-    if ext == ".epub":
-        title, author, chapters = _parse_epub_bytes(raw_bytes, stem)
-    elif ext == ".pdf":
-        title, author, chapters, total_pages = _parse_pdf_bytes(raw_bytes, stem)
-    else:
-        title, author, chapters = _parse_text_bytes(raw_bytes, stem)
+    prose_candidates = [str(item[0]).strip() for item in ch["chunks"] if not bool(item[1]) and len(str(item[0]).strip()) >= 35]
+    raw_first = prose_candidates[0] if prose_candidates else str(ch["chunks"][0][0]).replace("```", "").strip()
+    clean = re.sub(r"\s+", " ", raw_first).strip()
+    sent = re.split(r"(?<=[.!?])\s+", clean)[0]
+    words = sent.split()[:24]
+    snippet = " ".join(words).rstrip(",;:")
+    return f"Ch. {ch['chapter_num']} ({ch['title']}): {snippet}"
 
-    book_hash = hashlib.sha256(raw_bytes).hexdigest()[:16]
-    existing = conn.execute("SELECT id, title FROM books WHERE book_hash = ?", (book_hash,)).fetchone()
-    if existing:
-        return {"book_id": int(existing["id"]), "title": existing["title"], "duplicate": True}
 
-    def _unpack(item: tuple[Any, ...]) -> tuple[str, bool, int | None]:
-        return (item[0], bool(item[1]), int(item[2]) if len(item) > 2 else None)
-
-    total_chars = sum(len(_unpack(c)[0]) for ch in chapters for c in ch["chunks"]) or 1
+def _persist_book_contents(
+    conn: sqlite3.Connection,
+    book_id: int,
+    chapters: list[dict[str, Any]],
+) -> tuple[int, int, int, int | None, float]:
+    """Insert ordered chapters, chunks, and FTS5 entries for a book."""
+    total_chars = sum(len(str(c[0])) for ch in chapters for c in ch["chunks"]) or 1
     total_chunks = sum(len(ch["chunks"]) for ch in chapters)
-    code_chunks = sum(1 for ch in chapters for c in ch["chunks"] if _unpack(c)[1])
-    now = utc_now_iso()
-
-    # Persist original DRM-free file next to DB for native PDF reading / resumption.
-    db_file = conn.execute("PRAGMA database_list").fetchone()["file"]
-    saved_file_path: str | None = None
-    if db_file:
-        uploads_dir = Path(db_file).parent / "uploads"
-        uploads_dir.mkdir(parents=True, exist_ok=True)
-        target_file = uploads_dir / f"{book_hash}{ext}"
-        target_file.write_bytes(raw_bytes)
-        saved_file_path = str(target_file)
-
-    cur = conn.execute(
-        """
-        INSERT INTO books (title, author, format, book_hash, total_chunks, total_pages, file_path, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (title, author, ext.lstrip("."), book_hash, total_chunks, total_pages, saved_file_path, now),
-    )
-    book_id = int(cur.lastrowid)
+    code_chunks = sum(1 for ch in chapters for c in ch["chunks"] if bool(c[1]))
 
     running_chars = 0
     first_chunk_id: int | None = None
@@ -327,11 +469,12 @@ def ingest_uploaded_book(conn: sqlite3.Connection, filename: str, raw_bytes: byt
     for ch in chapters:
         ch_num = ch["chapter_num"]
         ch_start = round((running_chars / total_chars) * 100.0, 2)
-        first_chunk = _unpack(ch["chunks"][0])[0].replace("```", "").strip().split(".")[0]
-        summary = f"Ch. {ch_num} ({ch['title']}): {first_chunk[:180]}."
+        summary = _build_chapter_summary(ch)
         ch_end = ch_start
         for idx, item in enumerate(ch["chunks"]):
-            text, has_code, page_num = _unpack(item)
+            text = str(item[0])
+            has_code = bool(item[1])
+            page_num = int(item[2]) if len(item) > 2 and item[2] is not None else None
             c_start = round((running_chars / total_chars) * 100.0, 2)
             running_chars += len(text)
             c_end = round((running_chars / total_chars) * 100.0, 2)
@@ -355,14 +498,90 @@ def ingest_uploaded_book(conn: sqlite3.Connection, filename: str, raw_bytes: byt
             """,
             (book_id, ch_num, ch["title"], ch_start, ch_end, summary),
         )
+    return total_chunks, code_chunks, len(chapters), first_chunk_id, first_chunk_end
 
-    conn.execute(
-        """
-        INSERT INTO progress_state (book_id, current_chapter, current_pct, last_chunk_id, last_page_num, last_session_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (book_id, 1, first_chunk_end, first_chunk_id, 1, now, now),
-    )
+
+def ingest_uploaded_book(
+    conn: sqlite3.Connection,
+    filename: str,
+    raw_bytes: bytes,
+    *,
+    replace_existing: bool = False,
+) -> dict[str, Any]:
+    """Validate, parse, chunk, progress-stamp, and persist a DRM-free book."""
+    t0 = time.monotonic()
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise IngestionError("File exceeds 50 MB prototype limit.")
+    ext = Path(filename).suffix.lower()
+    if ext in DRM_EXTENSIONS:
+        raise IngestionError(
+            f"Unsupported DRM format ({ext}). Only DRM-free EPUB/PDF/Markdown files are allowed."
+        )
+    if ext not in SUPPORTED_EXTENSIONS:
+        raise IngestionError(f"Unsupported format ({ext}). Upload .epub, .pdf, .md, or .txt.")
+
+    stem = Path(filename).stem.replace("_", " ").strip() or "Untitled Book"
+    total_pages = 0
+    if ext == ".epub":
+        title, author, chapters = _parse_epub_bytes(raw_bytes, stem)
+    elif ext == ".pdf":
+        title, author, chapters, total_pages = _parse_pdf_bytes(raw_bytes, stem)
+    else:
+        title, author, chapters = _parse_text_bytes(raw_bytes, stem)
+
+    book_hash = hashlib.sha256(raw_bytes).hexdigest()[:16]
+    existing = conn.execute("SELECT id, title FROM books WHERE book_hash = ?", (book_hash,)).fetchone()
+    if existing and not replace_existing:
+        return {"book_id": int(existing["id"]), "title": existing["title"], "duplicate": True}
+
+    now = utc_now_iso()
+
+    # Persist original DRM-free file next to DB for native PDF reading / resumption.
+    db_file = conn.execute("PRAGMA database_list").fetchone()["file"]
+    saved_file_path: str | None = None
+    if db_file:
+        uploads_dir = Path(db_file).parent / "uploads"
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        target_file = uploads_dir / f"{book_hash}{ext}"
+        target_file.write_bytes(raw_bytes)
+        saved_file_path = str(target_file)
+
+    if existing and replace_existing:
+        book_id = int(existing["id"])
+        conn.execute("DELETE FROM chapters WHERE book_id = ?", (book_id,))
+        conn.execute("DELETE FROM chunks WHERE book_id = ?", (book_id,))
+        total_chunks, code_chunks, ch_count, first_chunk_id, first_chunk_end = _persist_book_contents(
+            conn, book_id, chapters
+        )
+        conn.execute(
+            "UPDATE books SET title = ?, author = ?, total_chunks = ?, total_pages = ?, file_path = COALESCE(?, file_path) WHERE id = ?",
+            (title, author, total_chunks, total_pages, saved_file_path, book_id),
+        )
+        conn.execute(
+            "UPDATE progress_state SET current_chapter = 1, current_pct = ?, last_chunk_id = ?, last_page_num = 1, updated_at = ? WHERE book_id = ?",
+            (first_chunk_end, first_chunk_id, now, book_id),
+        )
+    else:
+        cur = conn.execute(
+            """
+            INSERT INTO books (title, author, format, book_hash, total_chunks, total_pages, file_path, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (title, author, ext.lstrip("."), book_hash, 0, total_pages, saved_file_path, now),
+        )
+        book_id = int(cur.lastrowid)
+        total_chunks, code_chunks, ch_count, first_chunk_id, first_chunk_end = _persist_book_contents(
+            conn, book_id, chapters
+        )
+        conn.execute("UPDATE books SET total_chunks = ? WHERE id = ?", (total_chunks, book_id))
+        conn.execute(
+            """
+            INSERT INTO progress_state (book_id, current_chapter, current_pct, last_chunk_id, last_page_num, last_session_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (book_id, 1, first_chunk_end, first_chunk_id, 1, now, now),
+        )
+
     ingest_ms = int((time.monotonic() - t0) * 1000)
     log_event(
         conn,
@@ -382,7 +601,7 @@ def ingest_uploaded_book(conn: sqlite3.Connection, filename: str, raw_bytes: byt
         "book_id": book_id,
         "title": title,
         "format": ext.lstrip("."),
-        "chapters": len(chapters),
+        "chapters": ch_count,
         "total_chunks": total_chunks,
         "total_pages": total_pages,
         "duplicate": False,

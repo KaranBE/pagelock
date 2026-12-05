@@ -1,4 +1,4 @@
-"""Clean end-user Motion Light UI wired to /api/v1 endpoints."""
+"""Clean end-user Motion Light UI wired to /api/v1 endpoints with self-contained CSS."""
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="en">
@@ -9,26 +9,70 @@ HTML_PAGE = """<!DOCTYPE html>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://code.iconify.design/iconify-icon/1.0.7/iconify-icon.min.js"></script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap');
+    :root {
+      --bg: #F8F7F5;
+      --warm: #FEF9F3;
+      --card: #FFFFFF;
+      --ink: #30343B;
+      --muted: #7B7E84;
+      --coral: #E57D5B;
+      --border: #E9E5DF;
+      --green-bg: #E7F5EB;
+      --green-ink: #2F7A4A;
+    }
     * { box-sizing: border-box; }
-    html { background: #F8F7F5; }
-    body { margin: 0; background: #F8F7F5; color: #30343B; font-family: 'Manrope', -apple-system, sans-serif; }
-    .archivo { font-family: 'Archivo', sans-serif; }
-    .manrope { font-family: 'Manrope', sans-serif; }
-    .spring { transition: transform .22s cubic-bezier(.34,1.56,.64,1), box-shadow .22s ease, background .22s ease; }
-    .spring:hover { transform: translateY(-2px); }
-    .spring:active { transform: scale(.97); }
-    input[type=range] { accent-color: #E57D5B; }
-    .soft-shadow { box-shadow: 0 16px 40px rgba(79,73,66,.08); }
-    pre.code-block { background: #1E2228; color: #F1F5F9; padding: 14px; border-radius: 14px; font-size: 12.5px; overflow-x: auto; white-space: pre-wrap; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif; }
+    .hidden { display: none !important; }
+    .archivo { font-family: 'Archivo', -apple-system, sans-serif; }
+    .manrope { font-family: 'Manrope', -apple-system, sans-serif; }
+    .spring { transition: transform .2s cubic-bezier(.34,1.56,.64,1), box-shadow .2s ease, background .2s ease; cursor: pointer; }
+    .spring:hover { transform: translateY(-1.5px); }
+    .spring:active { transform: scale(.98); }
+    input[type=range] { accent-color: var(--coral); cursor: pointer; }
+    .soft-shadow { box-shadow: 0 14px 36px rgba(79,73,66,.08); }
+    pre.code-block { background: #1E2228; color: #F1F5F9; padding: 14px; border-radius: 14px; font-size: 12.5px; line-height: 1.5; overflow-x: auto; white-space: pre-wrap; margin: 8px 0 0; }
+
+    /* Self-contained layout fallbacks so UI always looks crisp offline or behind proxies */
+    .sc-header { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-height: 74px; padding: 10px 28px; background: rgba(248,247,245,.94); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+    .sc-brand { display: flex; align-items: center; gap: 12px; }
+    .sc-logo { width: 40px; height: 40px; border-radius: 14px; background: var(--coral); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; }
+    .sc-nav { display: flex; align-items: center; gap: 6px; background: #EFECE7; padding: 4px; border-radius: 999px; }
+    .sc-nav button { border: 0; border-radius: 999px; padding: 7px 16px; font-size: 12px; font-weight: 700; background: transparent; color: #6B6E72; }
+    .sc-nav button.is-active { background: #fff; color: var(--ink); box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+    .sc-main { max-width: 1240px; margin: 0 auto; padding: 26px 24px; }
+    .sc-grid { display: grid; grid-template-columns: 1fr; gap: 24px; align-items: start; }
+    @media (min-width: 1024px) { .sc-grid { grid-template-columns: 350px 1fr; } .sc-grid-read { grid-template-columns: 1fr 360px; } }
+    .sc-card { background: var(--card); border-radius: 26px; padding: 22px; border: 1px solid #F0ECE6; }
+    .sc-card-warm { background: var(--warm); border-radius: 26px; padding: 22px; border: 1px solid #F2E7D8; }
+    .sc-card-dark { background: var(--ink); color: #fff; border-radius: 26px; padding: 22px; }
+    .sc-stack { display: flex; flex-direction: column; gap: 18px; }
+    .sc-btn-dark { border: 0; border-radius: 999px; background: var(--ink); color: #fff; padding: 11px 18px; font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+    .sc-btn-coral { border: 0; border-radius: 999px; background: var(--coral); color: #fff; padding: 11px 18px; font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+    .sc-pill-row { display: flex; flex-wrap: wrap; gap: 7px; max-height: 118px; overflow-y: auto; padding: 2px 2px 4px 0; }
+    .sc-pill { border: 1px solid #EAE5DD; border-radius: 999px; padding: 6px 12px; font-size: 11.5px; font-weight: 600; background: #FAF8F5; color: #6E7176; white-space: nowrap; }
+    .sc-pill.is-read { background: #F3EEE7; color: var(--ink); border-color: #E5DCD0; }
+    .sc-pill.is-current { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 700; }
+    .sc-chip { border: 1px solid #EEE5DA; border-radius: 999px; background: #fff; color: var(--ink); padding: 7px 13px; font-size: 11.5px; font-weight: 600; }
+    .sc-chip:hover { border-color: var(--coral); color: #C65A38; }
+    .sc-safe-pill { display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; background: var(--green-bg); color: var(--green-ink); padding: 7px 12px; font-size: 12px; font-weight: 700; }
+    .sc-select { border-radius: 999px; background: #fff; border: 1px solid #E5E1DB; padding: 7px 12px; font-size: 12px; font-weight: 600; color: var(--ink); max-width: 240px; }
+    .sc-dropzone { display: block; cursor: pointer; border: 2px dashed #DEDBD5; border-radius: 20px; padding: 18px; text-align: center; background: #FCFBF9; margin-top: 14px; }
+    .sc-dropzone:hover { border-color: var(--coral); }
+    .sc-progress-track { height: 8px; border-radius: 999px; background: #EADFD1; overflow: hidden; margin-top: 8px; }
+    .sc-progress-fill { height: 100%; border-radius: 999px; background: var(--coral); transition: width .25s ease; }
+    .sc-search-bar { display: flex; align-items: center; gap: 8px; border-radius: 16px; background: #fff; border: 1px solid #EEE5DA; padding: 8px 12px; margin-top: 10px; }
+    .sc-search-bar input { flex: 1; border: 0; outline: none; background: transparent; font-size: 13.5px; color: var(--ink); }
+    .sc-answer-box { margin-top: 14px; border-radius: 18px; background: #FCFBF9; border: 1px solid #EEEAE4; padding: 16px; font-size: 13.5px; line-height: 1.65; color: var(--ink); white-space: pre-line; }
+    .sc-reader-frame { width: 100%; height: 680px; border: 1px solid var(--border); border-radius: 18px; background: #F8F7F5; }
   </style>
 </head>
 <body>
-  <div class="min-h-screen bg-[#F8F7F5] text-[#30343B] manrope">
+  <div class="min-h-screen manrope">
     <!-- Top Header -->
-    <header class="h-[76px] border-b border-[#E9E5DF] bg-[#F8F7F5]/90 backdrop-blur-md sticky top-0 z-20 flex items-center justify-between px-6 lg:px-8 gap-3">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-2xl bg-[#E57D5B] text-white flex items-center justify-center shadow-sm">
+    <header class="sc-header">
+      <div class="sc-brand">
+        <div class="sc-logo shadow-sm">
           <iconify-icon icon="lucide:book-open" class="text-xl"></iconify-icon>
         </div>
         <div>
@@ -37,17 +81,17 @@ HTML_PAGE = """<!DOCTYPE html>
         </div>
       </div>
 
-      <nav class="flex items-center gap-1.5 bg-[#EFECE7] p-1 rounded-full text-xs font-semibold">
-        <button id="navWorkspace" class="spring rounded-full bg-white text-[#30343B] px-4 py-1.5 shadow-sm">Catch-Up &amp; Q&amp;A</button>
-        <button id="navRead" class="spring rounded-full text-[#6B6E72] px-4 py-1.5">Read Book</button>
+      <nav class="sc-nav">
+        <button id="navWorkspace" class="spring is-active">Catch-Up &amp; Q&amp;A</button>
+        <button id="navRead" class="spring">Read Book</button>
       </nav>
 
       <div class="flex items-center gap-2.5 text-xs">
-        <span class="hidden sm:flex items-center gap-2 rounded-full bg-[#E7F5EB] px-3 py-2 text-[#398254] font-semibold">
+        <span class="sc-safe-pill">
           <span class="w-2 h-2 rounded-full bg-[#54B676]"></span>
           <span id="headerSafeStatus">Spoiler-free · 32%</span>
         </span>
-        <select id="bookSelect" aria-label="Select book" class="rounded-full bg-white border border-[#E5E1DB] px-3 py-2 text-xs font-semibold max-w-[210px] truncate"></select>
+        <select id="bookSelect" aria-label="Select book" class="sc-select"></select>
         <button id="deleteBookBtn" title="Remove book from library" class="spring rounded-full bg-white border border-[#E5E1DB] hover:border-[#F1D5D5] text-[#8F918F] hover:text-[#C24141] w-9 h-9 flex items-center justify-center">
           <iconify-icon icon="lucide:trash-2" class="text-sm"></iconify-icon>
         </button>
@@ -55,68 +99,71 @@ HTML_PAGE = """<!DOCTYPE html>
     </header>
 
     <!-- View 1: Catch-Up & Q&A -->
-    <main id="viewWorkspace" class="max-w-[1220px] mx-auto p-6 lg:p-8">
-      <div class="grid grid-cols-12 gap-6">
+    <main id="viewWorkspace" class="sc-main">
+      <div class="sc-grid">
         <!-- Left Rail: Book Card + Library Upload -->
-        <aside class="col-span-12 lg:col-span-4 space-y-5">
-          <section class="rounded-[30px] bg-[#FEF9F3] p-6 soft-shadow">
+        <aside class="sc-stack">
+          <section class="sc-card-warm soft-shadow">
             <div class="flex items-start justify-between gap-2">
               <div>
-                <p class="text-[11px] font-bold uppercase tracking-[.16em] text-[#A69A8A]">Currently reading</p>
+                <p class="text-[11px] font-bold uppercase tracking-[.16em] text-[#A69A8A] m-0">Currently reading</p>
                 <h2 id="cardBookTitle" class="archivo text-xl font-bold mt-2 leading-snug">Loading book...</h2>
                 <p id="cardBookAuthor" class="text-xs text-[#88877F] mt-1"></p>
               </div>
               <span class="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#A69A8A] uppercase" id="cardFormatBadge">EPUB</span>
             </div>
-            <div class="mt-5 flex justify-between text-xs font-semibold">
-              <span id="cardChapterTitle">Chapter 4</span>
+            <div class="mt-4 flex justify-between text-xs font-semibold">
+              <span id="cardChapterTitle" class="truncate max-w-[220px]">Chapter 4</span>
               <span id="cardPctText" class="text-[#E57D5B]">32%</span>
             </div>
-            <div class="h-2 rounded-full bg-[#EADFD1] mt-2 overflow-hidden">
-              <div id="cardProgressBar" class="h-full rounded-full bg-[#E57D5B] transition-all duration-300" style="width: 32%"></div>
+            <div class="sc-progress-track">
+              <div id="cardProgressBar" class="sc-progress-fill" style="width: 32%"></div>
             </div>
             <p id="cardResumeNote" class="text-[11px] text-[#979188] mt-3">Saved bookmark ready</p>
-            <button id="cardOpenReaderBtn" class="spring mt-4 w-full rounded-full bg-[#30343B] text-white py-2.5 text-xs font-bold flex items-center justify-center gap-2">
+            <button id="cardOpenReaderBtn" class="spring sc-btn-dark mt-4 w-full">
               <iconify-icon icon="lucide:book-open-check"></iconify-icon> Open &amp; Resume Reading
             </button>
           </section>
 
-          <section class="rounded-[30px] bg-white p-6 soft-shadow">
+          <section class="sc-card soft-shadow">
             <div class="flex justify-between items-center">
-              <h3 class="archivo font-bold">Add a book</h3>
+              <h3 class="archivo font-bold text-base m-0">Add a book</h3>
               <iconify-icon icon="lucide:upload-cloud" class="text-[#E57D5B] text-xl"></iconify-icon>
             </div>
-            <label id="dropZone" for="bookFile" class="mt-4 block cursor-pointer border-2 border-dashed border-[#DEDBD5] hover:border-[#E57D5B] rounded-[24px] p-5 text-center bg-[#FCFBF9] transition-colors">
+            <label id="dropZone" for="bookFile" class="sc-dropzone">
               <iconify-icon icon="lucide:file-plus-2" class="text-2xl text-[#AAA69E]"></iconify-icon>
               <p class="text-xs mt-2 font-semibold">Drop a PDF, EPUB, or notes file</p>
               <p id="selectedFileName" class="text-[10px] text-[#9B9993] mt-1">Read inside Sidecar &amp; resume anytime</p>
               <input id="bookFile" type="file" class="hidden" accept=".epub,.pdf,.md,.txt,.azw,.kfx">
             </label>
-            <button id="uploadBtn" class="spring mt-3 w-full rounded-full bg-[#E57D5B] text-white py-2.5 text-xs font-bold">Upload &amp; Open Book</button>
+            <button id="uploadBtn" class="spring sc-btn-coral mt-3 w-full">Upload &amp; Open Book</button>
             <div id="uploadStatus" class="text-[11px] mt-2.5 font-medium"></div>
           </section>
         </aside>
 
         <!-- Right Stage: Reading Boundary + Catch-Up & Questions -->
-        <section class="col-span-12 lg:col-span-8 space-y-5">
+        <section class="sc-stack">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p class="text-xs uppercase tracking-[.17em] text-[#A19E98] font-bold">Pick up right where you left off</p>
-              <h1 class="archivo text-3xl font-bold tracking-tight mt-1">Catch up without spoilers.</h1>
+              <p class="text-xs uppercase tracking-[.17em] text-[#A19E98] font-bold m-0">Pick up right where you left off</p>
+              <h1 class="archivo text-3xl font-bold tracking-tight mt-1 mb-0">Catch up without spoilers.</h1>
             </div>
-            <button id="catchupBtn" class="spring rounded-full bg-[#30343B] text-white px-5 py-3 text-sm font-bold flex items-center gap-2 shadow-sm">
+            <button id="catchupBtn" class="spring sc-btn-dark shadow-sm">
               <iconify-icon icon="lucide:sparkles"></iconify-icon> Quick Recap So Far
             </button>
           </div>
 
-          <section class="rounded-[30px] bg-white p-6 soft-shadow">
+          <section class="sc-card soft-shadow">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <span class="text-xs font-bold text-[#6B6E72]">Where did you stop?</span>
-              <button id="toggleTocDrawerBtn" class="text-xs font-semibold text-[#A69A8A] hover:text-[#30343B]">Adjust chapters</button>
+              <div class="flex items-center gap-2">
+                <select id="chapterSelect" aria-label="Jump to chapter" class="sc-select text-[11px] py-1 px-2.5"></select>
+                <button id="toggleTocDrawerBtn" class="text-xs font-semibold text-[#A69A8A] hover:text-[#30343B]">Adjust chapters</button>
+              </div>
             </div>
-            <div id="chapterPills" class="flex gap-2 flex-wrap"></div>
+            <div id="chapterPills" class="sc-pill-row"></div>
 
-            <div class="mt-5 flex items-center gap-4">
+            <div class="mt-4 flex items-center gap-4">
               <span class="text-xs font-bold w-8">0%</span>
               <input id="pctSlider" aria-label="Reading progress" type="range" min="0" max="100" step="1" value="32" class="w-full">
               <span id="pctValue" class="archivo text-xl font-bold text-[#E57D5B] w-14 text-right">32%</span>
@@ -139,29 +186,29 @@ HTML_PAGE = """<!DOCTYPE html>
               </div>
             </div>
 
-            <div class="mt-5 rounded-[24px] bg-[#FEF9F3] p-5">
+            <div class="mt-5 rounded-[22px] bg-[#FEF9F3] p-5 border border-[#F2E7D8]">
               <label for="queryInput" class="text-sm font-bold block">Ask anything from the chapters you've read</label>
-              <div class="mt-3 flex items-center gap-2 rounded-2xl bg-white border border-[#EEE5DA] px-4 py-2.5">
+              <div class="sc-search-bar">
                 <iconify-icon icon="lucide:search" class="text-[#E57D5B] text-lg shrink-0"></iconify-icon>
-                <input id="queryInput" type="text" placeholder="e.g. Remind me how this concept works so far..." class="w-full text-sm text-[#30343B] bg-transparent outline-none">
-                <button id="askBtn" class="spring rounded-full bg-[#E57D5B] text-white w-9 h-9 flex items-center justify-center shrink-0">
+                <input id="queryInput" type="text" placeholder="e.g. Explain how deque or unpacking works so far...">
+                <button id="askBtn" class="spring rounded-full bg-[#E57D5B] text-white w-9 h-9 flex items-center justify-center shrink-0 border-0">
                   <iconify-icon icon="lucide:arrow-up"></iconify-icon>
                 </button>
               </div>
               <div class="flex flex-wrap gap-2 mt-3">
-                <button class="spring rounded-full bg-white border border-[#EEE5DA] px-3 py-1.5 text-[11px] font-semibold quick-q" data-q="Catch me up on write-ahead logging before I read replication.">Recap prior chapter</button>
-                <button class="spring rounded-full bg-white border border-[#EEE5DA] px-3 py-1.5 text-[11px] font-semibold quick-q" data-q="What's that lock thing from earlier?">Find an earlier concept</button>
-                <button class="spring rounded-full bg-white border border-[#EEE5DA] px-3 py-1.5 text-[11px] font-semibold quick-q" data-q="Walk through listing 4-1 group commit">Explain code example</button>
+                <button id="quickRecapBtn" class="spring sc-chip quick-q" data-q="Recap prior chapter">Recap prior chapter</button>
+                <button id="quickConceptBtn" class="spring sc-chip quick-q" data-q="Find an earlier concept">Find an earlier concept</button>
+                <button id="quickCodeBtn" class="spring sc-chip quick-q" data-q="Explain code example">Explain code example</button>
               </div>
             </div>
           </section>
 
           <!-- Clean Consumer Answer Card -->
-          <section id="answerSection" class="rounded-[30px] bg-white p-6 soft-shadow hidden">
+          <section id="answerSection" class="sc-card soft-shadow hidden">
             <div class="flex items-center justify-between gap-3">
               <div class="flex items-center gap-2">
                 <span id="statusDot" class="w-2.5 h-2.5 bg-[#54B676] rounded-full"></span>
-                <h2 id="answerHeading" class="archivo text-lg font-bold">Answer up to your bookmark</h2>
+                <h2 id="answerHeading" class="archivo text-lg font-bold m-0">Answer up to your bookmark</h2>
               </div>
               <div class="flex items-center gap-2 text-[11px]">
                 <button id="flagSpoilerBtn" class="text-[#9B9993] hover:text-[#B83B3B] font-semibold">Flag spoiler</button>
@@ -170,7 +217,7 @@ HTML_PAGE = """<!DOCTYPE html>
               </div>
             </div>
 
-            <div id="answerBox" class="text-sm leading-6 mt-4 text-[#30343B] bg-[#FCFBF9] border border-[#EEEAE4] rounded-2xl p-4 whitespace-pre-line"></div>
+            <div id="answerBox" class="sc-answer-box"></div>
 
             <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2">
@@ -193,28 +240,28 @@ HTML_PAGE = """<!DOCTYPE html>
     </main>
 
     <!-- View 2: Read Book & Resume -->
-    <section id="viewRead" class="max-w-[1360px] mx-auto p-6 lg:p-8 hidden">
-      <div class="rounded-[30px] bg-[#FEF9F3] p-5 soft-shadow mb-6 flex flex-wrap items-center justify-between gap-4">
+    <section id="viewRead" class="sc-main hidden" style="max-width: 1360px;">
+      <div class="sc-card-warm soft-shadow mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p class="text-[11px] font-bold uppercase tracking-[.16em] text-[#A69A8A]">Your book</p>
-          <h2 id="readerBookTitle" class="archivo text-xl font-bold mt-1">Loading book...</h2>
-          <p id="resumeStatusBadge" class="text-xs text-[#398254] font-semibold mt-1">Saved bookmark: Ch. 1 · Page 1</p>
+          <p class="text-[11px] font-bold uppercase tracking-[.16em] text-[#A69A8A] m-0">Your book</p>
+          <h2 id="readerBookTitle" class="archivo text-xl font-bold mt-1 mb-0">Loading book...</h2>
+          <p id="resumeStatusBadge" class="text-xs text-[#398254] font-semibold mt-1 mb-0">Saved bookmark: Ch. 1 · Page 1</p>
         </div>
         <div class="flex flex-wrap items-center gap-2 text-xs">
           <div class="flex items-center gap-1 bg-white p-1 rounded-full border border-[#E5E1DB]">
             <button id="modePdfBtn" class="spring rounded-full px-3.5 py-1.5 font-semibold hidden">PDF View</button>
             <button id="modeTextBtn" class="spring rounded-full bg-[#30343B] text-white px-3.5 py-1.5 font-semibold">Clean Text</button>
           </div>
-          <button id="jumpSavedBtn" class="spring rounded-full bg-[#E57D5B] text-white px-4 py-2 font-bold flex items-center gap-1.5">
+          <button id="jumpSavedBtn" class="spring sc-btn-coral py-2">
             <iconify-icon icon="lucide:bookmark"></iconify-icon> Go to Bookmark
           </button>
         </div>
       </div>
 
-      <div class="grid grid-cols-12 gap-6">
+      <div class="sc-grid sc-grid-read">
         <!-- Left Reader Pane -->
-        <div class="col-span-12 lg:col-span-8">
-          <div id="pdfReaderPane" class="rounded-[30px] bg-white p-5 soft-shadow hidden">
+        <div>
+          <div id="pdfReaderPane" class="sc-card soft-shadow hidden">
             <div class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-[#EEEAE4]">
               <div class="flex items-center gap-2 text-xs">
                 <span class="font-bold text-[#30343B]">Current Page</span>
@@ -223,37 +270,38 @@ HTML_PAGE = """<!DOCTYPE html>
                 <span id="pdfTotalPagesLabel" class="text-[#8F918F]">/ 1</span>
                 <button id="nextPdfPageBtn" class="spring rounded-full bg-[#F3EEE7] px-2.5 py-1 font-bold">+</button>
               </div>
-              <button id="savePdfPageBtn" class="spring rounded-full bg-[#30343B] text-white px-4 py-2 text-xs font-bold flex items-center gap-1.5">
+              <button id="savePdfPageBtn" class="spring sc-btn-dark py-2">
                 <iconify-icon icon="lucide:bookmark-check"></iconify-icon> Bookmark This Page
               </button>
             </div>
-            <iframe id="pdfFrame" title="PDF Reader" class="w-full h-[680px] rounded-2xl border border-[#E9E5DF] bg-[#F8F7F5]"></iframe>
+            <iframe id="pdfFrame" title="PDF Reader" class="sc-reader-frame"></iframe>
           </div>
 
-          <div id="cleanReaderPane" class="rounded-[30px] bg-white p-6 lg:p-8 soft-shadow">
+          <div id="cleanReaderPane" class="sc-card soft-shadow">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-5 pb-3 border-b border-[#EEEAE4]">
               <span class="text-xs text-[#77756E]">Click <strong>Bookmark here</strong> when you pause — you'll resume at this exact paragraph next time.</span>
+              <select id="readerChapterFilter" class="sc-select text-[11px] py-1 px-2.5"></select>
             </div>
             <div id="readerContent" class="space-y-4 max-h-[680px] overflow-y-auto pr-2"></div>
           </div>
         </div>
 
         <!-- Right Companion Sidecar -->
-        <aside class="col-span-12 lg:col-span-4">
-          <div class="lg:sticky lg:top-[96px] rounded-[30px] bg-[#30343B] text-white p-6 soft-shadow">
+        <aside>
+          <div class="lg:sticky lg:top-[96px] sc-card-dark soft-shadow">
             <div class="flex items-center justify-between">
               <span class="text-xs uppercase tracking-[.16em] text-[#B8C0C8] font-bold">Reading Companion</span>
               <span id="readerLockPct" class="text-[#FFAB88] text-sm font-bold">32%</span>
             </div>
             <p class="text-[11px] text-[#B8C0C8] mt-1">Answers stay strictly up to your bookmark.</p>
 
-            <button id="readCatchupBtn" class="spring mt-4 w-full rounded-full bg-[#E57D5B] text-white py-2.5 text-xs font-bold flex items-center justify-center gap-2">
+            <button id="readCatchupBtn" class="spring sc-btn-coral mt-4 w-full">
               <iconify-icon icon="lucide:sparkles"></iconify-icon> Catch Me Up to Here
             </button>
 
             <div class="mt-3 flex items-center gap-2 rounded-2xl bg-[#41464E] px-3 py-2">
-              <input id="readQueryInput" type="text" placeholder="Ask about what you've read..." class="w-full bg-transparent text-xs text-white placeholder-[#9CA3AF] outline-none">
-              <button id="readAskBtn" class="spring rounded-full bg-white text-[#30343B] w-8 h-8 flex items-center justify-center shrink-0">
+              <input id="readQueryInput" type="text" placeholder="Ask about what you've read..." class="w-full bg-transparent text-xs text-white placeholder-[#9CA3AF] outline-none border-0">
+              <button id="readAskBtn" class="spring rounded-full bg-white text-[#30343B] w-8 h-8 flex items-center justify-center shrink-0 border-0">
                 <iconify-icon icon="lucide:arrow-up"></iconify-icon>
               </button>
             </div>
@@ -283,6 +331,8 @@ let readerMode = "text";
 let savedBookmarkId = null;
 let savedPageNum = 1;
 let readerTotalPages = 0;
+let readerChunksCache = [];
+let readerChaptersCache = [];
 
 async function api(url, opts = {}) {
   const res = await fetch(url, opts);
@@ -294,14 +344,14 @@ async function api(url, opts = {}) {
 function switchView(viewId) {
   ["viewWorkspace", "viewRead"].forEach(id => document.getElementById(id).classList.add("hidden"));
   document.getElementById(viewId).classList.remove("hidden");
-  const navMap = { viewWorkspace: "navWorkspace", viewRead: "navRead" };
-  Object.entries(navMap).forEach(([v, btnId]) => {
-    const el = document.getElementById(btnId);
-    el.className = v === viewId
-      ? "spring rounded-full bg-white text-[#30343B] px-4 py-1.5 shadow-sm"
-      : "spring rounded-full text-[#6B6E72] px-4 py-1.5";
-  });
+  document.getElementById("navWorkspace").classList.toggle("is-active", viewId === "viewWorkspace");
+  document.getElementById("navRead").classList.toggle("is-active", viewId === "viewRead");
   if (viewId === "viewRead") loadReaderView(true);
+}
+
+function shortChapterLabel(ch) {
+  const clean = (ch.title || `Chapter ${ch.chapter_num}`).replace(/^Chapter\\s+\\d+\\.?\\s*/i, "");
+  return clean.length > 26 ? `${ch.chapter_num}. ${clean.slice(0, 22)}…` : `${ch.chapter_num}. ${clean}`;
 }
 
 async function loadBooks(selectId = null) {
@@ -330,12 +380,13 @@ function renderActiveBook() {
   const pct = Math.round(b.progress.current_pct || 0);
   const chNum = b.progress.current_chapter || 1;
   const pageNum = Number(b.progress.last_page_num || 1);
+  const curChObj = b.chapters.find(c => c.chapter_num === chNum);
 
   document.getElementById("headerSafeStatus").textContent = `Spoiler-free · Ch. ${chNum} (${pct}%)`;
   document.getElementById("cardBookTitle").textContent = b.title;
   document.getElementById("cardBookAuthor").textContent = b.author;
   document.getElementById("cardFormatBadge").textContent = b.format.toUpperCase();
-  document.getElementById("cardChapterTitle").textContent = `Chapter ${chNum}`;
+  document.getElementById("cardChapterTitle").textContent = curChObj ? curChObj.title : `Chapter ${chNum}`;
   document.getElementById("cardPctText").textContent = `${pct}%`;
   document.getElementById("cardProgressBar").style.width = `${pct}%`;
   document.getElementById("cardResumeNote").textContent = b.total_pages
@@ -345,17 +396,36 @@ function renderActiveBook() {
   document.getElementById("pctSlider").value = pct;
   document.getElementById("pctValue").textContent = `${pct}%`;
 
+  const sug = b.suggestions || {};
+  const rBtn = document.getElementById("quickRecapBtn");
+  const cBtn = document.getElementById("quickConceptBtn");
+  const kBtn = document.getElementById("quickCodeBtn");
+  rBtn.dataset.q = sug.recap || "Recap prior chapter";
+  rBtn.title = rBtn.dataset.q;
+  cBtn.dataset.q = sug.concept || "Find an earlier concept";
+  cBtn.title = cBtn.dataset.q;
+  kBtn.dataset.q = sug.code || "Explain code example";
+  kBtn.title = kBtn.dataset.q;
+
+  const chSelect = document.getElementById("chapterSelect");
+  chSelect.innerHTML = "";
+  b.chapters.forEach(ch => {
+    const opt = document.createElement("option");
+    opt.value = ch.progress_pct_end;
+    opt.textContent = `${ch.chapter_num}. ${ch.title} (${Math.round(ch.progress_pct_end)}%)`;
+    if (ch.chapter_num === chNum) opt.selected = true;
+    chSelect.appendChild(opt);
+  });
+
   const pills = document.getElementById("chapterPills");
   pills.innerHTML = "";
   b.chapters.forEach(ch => {
     const isCurrent = ch.chapter_num === chNum;
     const readYet = ch.progress_pct_end <= b.progress.current_pct;
     const btn = document.createElement("button");
-    btn.className = `spring rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-      isCurrent ? "bg-[#30343B] text-white font-bold" : (readYet ? "bg-[#F3EEE7] text-[#30343B]" : "bg-[#FAF8F5] text-[#A19E98] border border-[#EEEAE4]")
-    }`;
-    btn.textContent = `Ch. ${ch.chapter_num}`;
-    btn.title = ch.title;
+    btn.className = `spring sc-pill ${isCurrent ? "is-current" : (readYet ? "is-read" : "")}`;
+    btn.textContent = shortChapterLabel(ch);
+    btn.title = `${ch.title} (ends at ${Math.round(ch.progress_pct_end)}%)`;
     btn.onclick = () => setProgress(ch.progress_pct_end, "pill");
     pills.appendChild(btn);
   });
@@ -421,9 +491,9 @@ function renderQuotes() {
   fullBtn.textContent = fullQuoteMode ? "Show brief snippets" : "Show full text";
   drawer.innerHTML = lastCitations.map(c => {
     const safeText = c.text.replace(/</g, "&lt;");
-    const body = (!fullQuoteMode && safeText.length > 180) ? safeText.slice(0, 180) + "..." : safeText;
+    const body = (!fullQuoteMode && safeText.length > 220) ? safeText.slice(0, 220) + "..." : safeText;
     const isCode = body.includes("```");
-    const bodyHtml = isCode ? `<pre class="code-block mt-2">${body.replace(/```python\\n?|```/g, "")}</pre>` : `<p class="mt-1.5 text-xs leading-5 text-[#4B4F55]">${body}</p>`;
+    const bodyHtml = isCode ? `<pre class="code-block">${body.replace(/```python\\n?|```/g, "")}</pre>` : `<p class="mt-1.5 text-xs leading-5 text-[#4B4F55]">${body}</p>`;
     return `
       <div class="rounded-2xl bg-[#F8FAF8] border border-[#DCEEE1] p-4">
         <div class="text-[11px] font-bold text-[#398254]">Chapter ${c.chapter_num}</div>
@@ -479,9 +549,14 @@ function setReaderMode(mode, hasPdf) {
   }
 }
 
+function loadPdfFrame(page) {
+  const frame = document.getElementById("pdfFrame");
+  frame.src = `/api/v1/books/${activeBookId}/file?v=${Date.now()}#page=${page}`;
+}
+
 function jumpToSavedPosition() {
   if (readerMode === "pdf") {
-    document.getElementById("pdfFrame").src = `/api/v1/books/${activeBookId}/file#page=${savedPageNum}`;
+    loadPdfFrame(savedPageNum);
     return;
   }
   if (savedBookmarkId) {
@@ -490,41 +565,20 @@ function jumpToSavedPosition() {
   }
 }
 
-async function loadReaderView(autoJump = false) {
-  if (!activeBookId) return;
-  const data = await api(`/api/v1/books/${activeBookId}/read`);
-  const b = data.book;
-  const prog = data.progress;
-  savedBookmarkId = prog.last_chunk_id;
-  savedPageNum = Number(prog.last_page_num || 1);
-  readerTotalPages = Number(b.total_pages || 0);
-  const pct = Math.round(prog.current_pct || 0);
-
-  document.getElementById("readerBookTitle").textContent = b.title;
-  document.getElementById("readerLockPct").textContent = `${pct}%`;
-  const pageText = readerTotalPages ? ` · Page ${savedPageNum} of ${readerTotalPages}` : "";
-  document.getElementById("resumeStatusBadge").textContent = `Saved bookmark: Ch. ${prog.current_chapter}${pageText} (${pct}%)`;
-
-  const hasPdf = b.format === "pdf" && b.has_file;
-  if (autoJump) setReaderMode(hasPdf ? "pdf" : "text", hasPdf);
-  else setReaderMode(readerMode === "pdf" && hasPdf ? "pdf" : "text", hasPdf);
-
-  if (hasPdf) {
-    document.getElementById("pdfPageInput").value = savedPageNum;
-    document.getElementById("pdfPageInput").max = Math.max(readerTotalPages, 1);
-    document.getElementById("pdfTotalPagesLabel").textContent = `/ ${Math.max(readerTotalPages, 1)}`;
-    const frame = document.getElementById("pdfFrame");
-    if (autoJump || !frame.src.includes(`/api/v1/books/${activeBookId}/file`)) {
-      frame.src = `/api/v1/books/${activeBookId}/file#page=${savedPageNum}`;
-    }
-  }
-
+function renderReaderChunks(filterCh = "current") {
   const chMap = {};
-  data.chapters.forEach(c => { chMap[c.chapter_num] = c.title; });
+  readerChaptersCache.forEach(c => { chMap[c.chapter_num] = c.title; });
   const container = document.getElementById("readerContent");
+  let list = readerChunksCache;
+  if (filterCh !== "all") {
+    const chNum = Number(filterCh);
+    list = readerChunksCache.filter(c => Number(c.chapter_num) === chNum);
+  } else if (readerChunksCache.length > 250) {
+    list = readerChunksCache.slice(0, 250);
+  }
   let lastCh = null;
   const parts = [];
-  data.chunks.forEach(c => {
+  list.forEach(c => {
     if (c.chapter_num !== lastCh) {
       lastCh = c.chapter_num;
       parts.push(`<div class="pt-4 pb-1 border-b border-[#EEEAE4]"><span class="text-[11px] font-bold uppercase tracking-wider text-[#E57D5B]">Chapter ${c.chapter_num}</span><h3 class="archivo text-lg font-bold">${chMap[c.chapter_num] || ""}</h3></div>`);
@@ -532,7 +586,7 @@ async function loadReaderView(autoJump = false) {
     const isSaved = Number(c.id) === Number(savedBookmarkId);
     const safe = c.text.replace(/</g, "&lt;");
     const bodyHtml = c.has_code
-      ? `<pre class="code-block mt-2">${safe.replace(/```python\\n?|```/g, "")}</pre>`
+      ? `<pre class="code-block">${safe.replace(/```python\\n?|```/g, "")}</pre>`
       : `<p class="text-sm leading-6 text-[#30343B]">${safe}</p>`;
     const pageBadge = c.page_num ? `Page ${c.page_num}` : `${Math.round(c.progress_pct_end)}%`;
     parts.push(`
@@ -550,7 +604,59 @@ async function loadReaderView(autoJump = false) {
       </article>
     `);
   });
-  container.innerHTML = parts.join("");
+  container.innerHTML = parts.join("") || '<p class="text-xs text-[#88877F]">No passages in this chapter.</p>';
+}
+
+async function loadReaderView(autoJump = false) {
+  if (!activeBookId) return;
+  const data = await api(`/api/v1/books/${activeBookId}/read`);
+  const b = data.book;
+  const prog = data.progress;
+  savedBookmarkId = prog.last_chunk_id;
+  savedPageNum = Number(prog.last_page_num || 1);
+  readerTotalPages = Number(b.total_pages || 0);
+  readerChunksCache = data.chunks || [];
+  readerChaptersCache = data.chapters || [];
+  const pct = Math.round(prog.current_pct || 0);
+
+  document.getElementById("readerBookTitle").textContent = b.title;
+  document.getElementById("readerLockPct").textContent = `${pct}%`;
+  const pageText = readerTotalPages ? ` · Page ${savedPageNum} of ${readerTotalPages}` : "";
+  document.getElementById("resumeStatusBadge").textContent = `Saved bookmark: Ch. ${prog.current_chapter}${pageText} (${pct}%)`;
+
+  const hasPdf = b.format === "pdf" && b.has_file;
+  if (autoJump) setReaderMode(hasPdf ? "pdf" : "text", hasPdf);
+  else setReaderMode(readerMode === "pdf" && hasPdf ? "pdf" : "text", hasPdf);
+
+  if (hasPdf) {
+    document.getElementById("pdfPageInput").value = savedPageNum;
+    document.getElementById("pdfPageInput").max = Math.max(readerTotalPages, 1);
+    document.getElementById("pdfTotalPagesLabel").textContent = `/ ${Math.max(readerTotalPages, 1)}`;
+    const frame = document.getElementById("pdfFrame");
+    if (autoJump || !frame.src.includes(`/api/v1/books/${activeBookId}/file`)) {
+      loadPdfFrame(savedPageNum);
+    }
+  }
+
+  const chFilter = document.getElementById("readerChapterFilter");
+  chFilter.innerHTML = "";
+  readerChaptersCache.forEach(c => {
+    const opt = document.createElement("option");
+    opt.value = c.chapter_num;
+    opt.textContent = `${c.chapter_num}. ${c.title}`;
+    if (Number(c.chapter_num) === Number(prog.current_chapter)) opt.selected = true;
+    chFilter.appendChild(opt);
+  });
+  if (readerChunksCache.length <= 250) {
+    const allOpt = document.createElement("option");
+    allOpt.value = "all";
+    allOpt.textContent = "All chapters";
+    chFilter.appendChild(allOpt);
+    chFilter.value = "all";
+    renderReaderChunks("all");
+  } else {
+    renderReaderChunks(prog.current_chapter);
+  }
   if (autoJump && readerMode === "text") setTimeout(jumpToSavedPosition, 60);
 }
 
@@ -562,15 +668,12 @@ async function uploadSelectedFile(file) {
   if (!file) return;
   document.getElementById("selectedFileName").textContent = file.name;
   const statusEl = document.getElementById("uploadStatus");
-  const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  statusEl.innerHTML = `<span class="text-[#77756E]">Uploading & indexing "${file.name}"...</span>`;
   try {
-    const res = await api("/api/v1/books", {
+    const res = await api("/api/v1/books/raw", {
       method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({filename: file.name, content_base64: btoa(bin)})
+      headers: {"X-Filename": encodeURIComponent(file.name), "Content-Type": "application/octet-stream"},
+      body: file
     });
     statusEl.innerHTML = `<span class="text-[#398254]">Added "${res.title}". Opening reader...</span>`;
     localStorage.setItem("activeBookId", String(res.book_id));
@@ -593,6 +696,8 @@ document.getElementById("bookSelect").onchange = e => {
   if (!document.getElementById("viewRead").classList.contains("hidden")) loadReaderView(true);
 };
 
+document.getElementById("chapterSelect").onchange = e => setProgress(e.target.value, "pill");
+document.getElementById("readerChapterFilter").onchange = e => renderReaderChunks(e.target.value);
 document.getElementById("pctSlider").oninput = e => { document.getElementById("pctValue").textContent = `${e.target.value}%`; };
 document.getElementById("pctSlider").onchange = e => setProgress(e.target.value, "slider");
 
@@ -644,7 +749,7 @@ document.getElementById("nextPdfPageBtn").onclick = () => {
 document.getElementById("savePdfPageBtn").onclick = async () => {
   const page = Number(document.getElementById("pdfPageInput").value || 1);
   await setProgress(null, "pdf_page", {page_num: page});
-  document.getElementById("pdfFrame").src = `/api/v1/books/${activeBookId}/file#page=${page}`;
+  loadPdfFrame(page);
 };
 
 document.getElementById("bookFile").onchange = e => {
