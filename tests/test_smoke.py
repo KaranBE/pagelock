@@ -157,17 +157,26 @@ class KindleCompanionSmokeTests(unittest.TestCase):
         from app.ui import HTML_PAGE
 
         for marker in (
-            "Zero-spoiler mode on",
-            "Layer 1",
-            "Layer 2",
-            "Layer 3",
-            "Kindle sidecar (380px)",
-            "Read &amp; Resume",
+            "Catch-Up &amp; Q&amp;A",
+            "Read Book",
+            "Open &amp; Resume Reading",
+            "Bookmark This Page",
             "pdfReaderPane",
             "/api/v1/books",
-            "/api/v1/telemetry",
         ):
             self.assertIn(marker, HTML_PAGE)
+
+        # Ensure internal PM/developer telemetry & test jargon stays hidden from end users.
+        for internal in (
+            "toc_edit_log",
+            "max_chunk",
+            "350ms gate",
+            "fake-llm",
+            "Spoiler Trap",
+            "Session telemetry",
+            "Telemetry &amp; Metrics",
+        ):
+            self.assertNotIn(internal, HTML_PAGE)
 
     def test_upload_read_stop_resume_and_query_boundary(self) -> None:
         md_book = (
