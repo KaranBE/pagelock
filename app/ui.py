@@ -522,9 +522,10 @@ function renderQuotes() {
     const body = (!fullQuoteMode && safeText.length > 220) ? safeText.slice(0, 220) + "..." : safeText;
     const isCode = body.includes("```");
     const bodyHtml = isCode ? `<pre class="code-block">${body.replace(/```python\\n?|```/g, "")}</pre>` : `<p class="mt-1.5 text-xs leading-5 text-[#4B4F55]">${body}</p>`;
+    const label = c.chapter_title ? `${c.chapter_title}` : `Chapter ${c.chapter_num}`;
     return `
       <div class="rounded-2xl bg-[#F8FAF8] border border-[#DCEEE1] p-4">
-        <div class="text-[11px] font-bold text-[#398254]">Chapter ${c.chapter_num}</div>
+        <div class="text-[11px] font-bold text-[#398254]">${label}</div>
         ${bodyHtml}
       </div>`;
   }).join("");

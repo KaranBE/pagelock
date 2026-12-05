@@ -88,28 +88,37 @@ def _extract_prose_insight(ch_chunks: list[dict[str, Any]], ch_title: str, max_w
     return ""
 
 
-def _extract_distinct_main_points(ch_chunks: list[dict[str, Any]], ch_title: str, count: int = 3, max_words_each: int = 16) -> list[str]:
-    """Sample distinct prose main points (preferring Solution statements) across one chapter."""
+def _extract_distinct_main_points(
+    ch_chunks: list[dict[str, Any]],
+    ch_title: str,
+    count: int = 3,
+    max_words_each: int = 16,
+) -> list[tuple[str, dict[str, Any]]]:
+    """Sample distinct prose main points + their exact source chunks across one chapter."""
     prose = [c for c in ch_chunks if not c.get("has_code")]
     if not prose:
         return []
 
-    solutions: list[str] = []
+    solutions: list[tuple[str, dict[str, Any]]] = []
     for chunk in prose:
         clean = re.sub(r"\s+", " ", chunk["text"]).strip()
         for m in re.finditer(r"\bSolution\s+([^?!]{22,120}\.)", clean):
             s = m.group(1).strip()
+            low = s.lower()
             if s.endswith(("functools.", "e.g.", "i.e.")) or len(s.split()) < 6:
                 continue
+            if low.startswith(("simply ", "this problem is easily")):
+                continue
             words = s.split()
-            solutions.append(" ".join(words[:max_words_each]).rstrip(",;:") + ("..." if len(words) > max_words_each else ""))
+            txt = " ".join(words[:max_words_each]).rstrip(",;:") + ("..." if len(words) > max_words_each else "")
+            solutions.append((txt, chunk))
     if len(solutions) >= 2:
         if len(solutions) <= count:
             return solutions
         step = (len(solutions) - 1) / max(count - 1, 1)
         return [solutions[round(i * step)] for i in range(count)]
 
-    points: list[str] = []
+    points: list[tuple[str, dict[str, Any]]] = []
     seen_prefixes: set[str] = set()
     if len(prose) <= count:
         selected = prose
@@ -122,11 +131,11 @@ def _extract_distinct_main_points(ch_chunks: list[dict[str, Any]], ch_title: str
         key = pt[:24].lower()
         if pt and key not in seen_prefixes and not pt.lower().startswith(("all programs need", "as you can see", "last, but not least")):
             seen_prefixes.add(key)
-            points.append(pt)
+            points.append((pt, chunk))
     if not points:
         fallback = _extract_prose_insight(prose, ch_title, max_words=max_words_each, latest=False)
         if fallback:
-            points.append(fallback)
+            points.append((fallback, prose[0]))
     return points
 
 
@@ -187,8 +196,8 @@ def _build_catchup_variations(
     chunks: list[dict[str, Any]],
     packs: list[dict[str, Any]],
     target_chapter: int | None = None,
-) -> dict[str, str]:
-    """Generate 3 distinct, zero-spoiler recap formats grounded strictly in bounded content."""
+) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """Generate 3 distinct, zero-spoiler recap formats + matching source citations."""
     pack_by_ch = {int(p["chapter_num"]): p for p in packs}
     content_packs = [
         p for p in packs
@@ -206,10 +215,14 @@ def _build_catchup_variations(
         t_title = tp["title"]
         t_short = _clean_chapter_label(t_title)
 
-        main_pts = _extract_distinct_main_points(t_chunks, t_title, count=3, max_words_each=15)
-        if not main_pts:
+        pts_with_chunks = _extract_distinct_main_points(t_chunks, t_title, count=3, max_words_each=15)
+        if pts_with_chunks:
+            main_pts = [pt for pt, _ in pts_with_chunks]
+            cited = [ch for _, ch in pts_with_chunks][:3]
+        else:
             tools = _extract_topics_and_tools(tp, t_chunks)
             main_pts = [", ".join(tools[:3])] if tools else ["Covers core recipes in this chapter."]
+            cited = t_chunks[:3]
         v1 = f"{t_title} — Main Points:\n" + "\n".join(f"- {pt} [Ch. {target_chapter}]" for pt in main_pts[:3])
 
         tools_and_topics = _extract_topics_and_tools(tp, t_chunks)
@@ -222,24 +235,32 @@ def _build_catchup_variations(
             f"- Core takeaway: {main_pts[0]} [Ch. {target_chapter}]\n"
             f"- Key tools: {', '.join(tools_and_topics[:3])}. [Ch. {target_chapter}]"
         )
-        return {
-            "takeaways": _trim_to_word_budget(v1, 60),
-            "toolkit": _trim_to_word_budget(v2, 60),
-            "bridge": _trim_to_word_budget(v3, 60),
-        }
+        return (
+            {
+                "takeaways": _trim_to_word_budget(v1, 60),
+                "toolkit": _trim_to_word_budget(v2, 60),
+                "bridge": _trim_to_word_budget(v3, 60),
+            },
+            cited,
+        )
 
     target_packs = (content_packs or packs)[-3:]
 
     # Variation 1: Key Takeaways (conceptual 1-sentence prose insight per chapter)
     v1_lines = [f"Key takeaways up to Ch. {current_chapter} ({current_pct:.0f}%):"]
+    cited_general: list[dict[str, Any]] = []
     for p in target_packs[-2:]:
         ch_n = int(p["chapter_num"])
+        ch_list = by_ch.get(ch_n, [])
         label = _clean_chapter_label(p["title"])
-        insight = _extract_prose_insight(by_ch.get(ch_n, []), p["title"], max_words=17, latest=False)
+        insight = _extract_prose_insight(ch_list, p["title"], max_words=17, latest=False)
         if not insight:
-            tools = _extract_topics_and_tools(p, by_ch.get(ch_n, []))
+            tools = _extract_topics_and_tools(p, ch_list)
             insight = ", ".join(tools[:2]) if tools else "Core concepts introduced"
         v1_lines.append(f"- {label}: {insight} [Ch. {ch_n}]")
+        prose_match = next((c for c in ch_list if not c.get("has_code")), ch_list[0] if ch_list else None)
+        if prose_match:
+            cited_general.append(prose_match)
 
     # Variation 2: Concepts & Tools Cheat-Sheet (concrete APIs, patterns, & subtopics)
     v2_lines = [f"Concepts & tools covered ({current_pct:.0f}%):"]
@@ -270,11 +291,14 @@ def _build_catchup_variations(
         cur_spot = _extract_prose_insight(by_ch.get(cur_n, []), cur_p["title"], max_words=22, latest=True)
         v3_lines.append(f"- {_clean_chapter_label(cur_p['title'])}: {cur_spot} [Ch. {cur_n}]")
 
-    return {
-        "takeaways": _trim_to_word_budget("\n".join(v1_lines), 60),
-        "toolkit": _trim_to_word_budget("\n".join(v2_lines), 60),
-        "bridge": _trim_to_word_budget("\n".join(v3_lines), 60),
-    }
+    return (
+        {
+            "takeaways": _trim_to_word_budget("\n".join(v1_lines), 60),
+            "toolkit": _trim_to_word_budget("\n".join(v2_lines), 60),
+            "bridge": _trim_to_word_budget("\n".join(v3_lines), 60),
+        },
+        cited_general or chunks[:3],
+    )
 
 
 def _deterministic_synthesis(
@@ -287,8 +311,10 @@ def _deterministic_synthesis(
     """Deterministic zero-spoiler synthesis used when FAKE_LLM=1 or API unavailable."""
     chunks = retrieval["chunks"]
     packs = retrieval.get("chapter_packs") or []
+    pack_by_ch = {int(p["chapter_num"]): p for p in packs}
     intent = retrieval["intent"]
     recap_variations: dict[str, str] | None = None
+    cited_chunks = chunks[:3]
 
     if retrieval["insufficient_within_boundary"]:
         missing = ", ".join(retrieval["missing_terms"]) if retrieval["missing_terms"] else "this topic"
@@ -298,7 +324,7 @@ def _deterministic_synthesis(
         )
         return {
             "answer_text": _trim_to_word_budget(ans),
-            "citations": [{"chunk_id": c["id"], "chapter_num": c["chapter_num"], "pct": c["progress_pct_end"], "text": c["text"]} for c in chunks[:2]],
+            "citations": [{"chunk_id": c["id"], "chapter_num": c["chapter_num"], "chapter_title": pack_by_ch.get(int(c["chapter_num"]), {}).get("title", ""), "pct": c["progress_pct_end"], "text": c["text"]} for c in chunks[:2]],
             "model_used": "fake-llm-guardrail-v1",
             "fallback_used": False,
             "cost_usd": 0.0,
@@ -308,7 +334,7 @@ def _deterministic_synthesis(
         bullets = [f"- {_summarize_chunk_snippet(c, max_words=18)}" for c in chunks[:2]]
         ans = "Two earlier concepts match within your boundary:\n" + "\n".join(bullets)
     elif intent == "catchup_break_delta":
-        recap_variations = _build_catchup_variations(
+        recap_variations, cited_chunks = _build_catchup_variations(
             current_chapter,
             current_pct,
             chunks,
@@ -333,10 +359,11 @@ def _deterministic_synthesis(
             {
                 "chunk_id": c["id"],
                 "chapter_num": c["chapter_num"],
+                "chapter_title": pack_by_ch.get(int(c["chapter_num"]), {}).get("title", ""),
                 "pct": c["progress_pct_end"],
                 "text": c["text"],
             }
-            for c in chunks[:3]
+            for c in cited_chunks[:3]
         ],
         "model_used": "fake-llm-v2",
         "fallback_used": False,
