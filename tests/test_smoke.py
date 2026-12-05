@@ -274,6 +274,8 @@ class KindleCompanionSmokeTests(unittest.TestCase):
         self.assertFalse(r_recap["insufficient_within_boundary"])
         self.assertIn("Data Structures", r_recap["answer_text"])
         self.assertEqual(set(r_recap["recap_variations"].keys()), {"takeaways", "toolkit", "bridge"})
+        self.assertEqual(set(r_recap["recap_variation_links"].keys()), {"takeaways", "toolkit", "bridge"})
+        self.assertGreaterEqual(len(r_recap["answer_links"]), 1)
         for txt in r_recap["recap_variations"].values():
             self.assertLessEqual(len(txt.split()), 60)
 

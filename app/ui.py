@@ -523,16 +523,89 @@ function renderQuotes() {
     const isCode = body.includes("```");
     const bodyHtml = isCode ? `<pre class="code-block">${body.replace(/```python\\n?|```/g, "")}</pre>` : `<p class="mt-1.5 text-xs leading-5 text-[#4B4F55]">${body}</p>`;
     const label = c.chapter_title ? `${c.chapter_title}` : `Chapter ${c.chapter_num}`;
+    const pNum = c.page_num ? Number(c.page_num) : 0;
+    const jumpLabel = pNum ? `p. ${pNum}` : `Ch. ${c.chapter_num}`;
     return `
       <div class="rounded-2xl bg-[#F8FAF8] border border-[#DCEEE1] p-4">
-        <div class="text-[11px] font-bold text-[#398254]">${label}</div>
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-[11px] font-bold text-[#398254]">${label}</div>
+          <button type="button" onclick="jumpToReference(${pNum}, ${Number(c.chunk_id || 0)}, ${Number(c.chapter_num || 1)})" title="Jump to ${jumpLabel} in reader" class="spring inline-flex items-center gap-1 rounded-full bg-white border border-[#CDE8D4] px-2.5 py-0.5 text-[11px] font-bold text-[#2F7A4A]">
+            <iconify-icon icon="lucide:book-open"></iconify-icon> ${jumpLabel}
+          </button>
+        </div>
         ${bodyHtml}
       </div>`;
   }).join("");
 }
 
 let lastRecapVariations = null;
+let lastRecapVariationLinks = null;
+let lastAnswerLinks = [];
 let activeRecapStyle = "takeaways";
+
+function escapeHtml(str) {
+  return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function renderAnswerBoxContent(elId, text, links, dark = false) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const lines = String(text || "").split("\n");
+  let bulletIdx = 0;
+  const btnCls = dark
+    ? "spring inline-flex items-center gap-1 rounded-full bg-[#41464E] hover:bg-[#E57D5B] text-[#FFAB88] hover:text-white px-2 py-0.5 text-[10px] font-bold shrink-0 border-0"
+    : "spring inline-flex items-center gap-1 rounded-full bg-[#FEF4EC] hover:bg-[#E57D5B] text-[#C65A38] hover:text-white border border-[#F5D6C3] px-2.5 py-0.5 text-[11px] font-bold shrink-0";
+
+  el.innerHTML = lines.map(line => {
+    const trimmed = line.trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("- ")) {
+      const ref = (links && links[bulletIdx]) || (lastCitations && lastCitations[bulletIdx]) || (lastCitations && lastCitations[0]) || null;
+      bulletIdx += 1;
+      let btnHtml = "";
+      if (ref) {
+        const pNum = Number(ref.page_num || 0);
+        const cid = Number(ref.chunk_id || 0);
+        const ch = Number(ref.chapter_num || 1);
+        const lbl = pNum ? `p. ${pNum}` : `Ch. ${ch}`;
+        btnHtml = `<button type="button" onclick="jumpToReference(${pNum}, ${cid}, ${ch})" title="Jump to ${lbl} in reader" class="${btnCls}"><iconify-icon icon="lucide:corner-up-right"></iconify-icon><span>${lbl}</span></button>`;
+      }
+      return `<div class="flex items-start justify-between gap-2.5 py-1"><span>${escapeHtml(trimmed)}</span>${btnHtml}</div>`;
+    }
+    return `<div class="font-semibold mb-1">${escapeHtml(trimmed)}</div>`;
+  }).join("");
+}
+
+async function jumpToReference(pageNum, chunkId, chapterNum) {
+  ["viewWorkspace", "viewRead"].forEach(id => document.getElementById(id).classList.add("hidden"));
+  document.getElementById("viewRead").classList.remove("hidden");
+  document.getElementById("navWorkspace").classList.remove("is-active");
+  document.getElementById("navRead").classList.add("is-active");
+
+  await loadReaderView(false);
+  const b = books.find(x => x.id === Number(activeBookId));
+  const hasPdf = b && b.format === "pdf" && b.has_file;
+  if (hasPdf && pageNum > 0) {
+    setReaderMode("pdf", true);
+    await initPdfViewer(activeBookId, pageNum);
+    goToPdfPage(pageNum, true);
+    return;
+  }
+  setReaderMode("text", hasPdf);
+  if (chapterNum && document.getElementById("readerChapterFilter")) {
+    const chFilter = document.getElementById("readerChapterFilter");
+    if (chFilter.value !== "all" && Number(chFilter.value) !== Number(chapterNum)) {
+      chFilter.value = String(chapterNum);
+      renderReaderChunks(chapterNum);
+    }
+  }
+  if (chunkId) {
+    setTimeout(() => {
+      const target = document.getElementById(`reader-chunk-${chunkId}`);
+      if (target) target.scrollIntoView({behavior: "smooth", block: "center"});
+    }, 60);
+  }
+}
 
 function renderRecapStyleBar() {
   const bar = document.getElementById("recapStyleBar");
@@ -554,8 +627,9 @@ document.querySelectorAll(".recap-style-btn").forEach(btn => {
     if (!lastRecapVariations) return;
     activeRecapStyle = btn.dataset.style;
     const text = lastRecapVariations[activeRecapStyle] || lastRecapVariations.takeaways;
-    document.getElementById("answerBox").textContent = text;
-    document.getElementById("readAnswerBox").textContent = text;
+    const links = (lastRecapVariationLinks && lastRecapVariationLinks[activeRecapStyle]) || lastAnswerLinks;
+    renderAnswerBoxContent("answerBox", text, links, false);
+    renderAnswerBoxContent("readAnswerBox", text, links, true);
     renderRecapStyleBar();
   };
 });
@@ -569,7 +643,9 @@ async function runQuery(text) {
   });
   lastQueryId = data.query_id;
   lastCitations = data.citations || [];
+  lastAnswerLinks = data.answer_links || [];
   lastRecapVariations = data.recap_variations || null;
+  lastRecapVariationLinks = data.recap_variation_links || null;
   quotesExpanded = false;
   fullQuoteMode = false;
 
@@ -577,11 +653,11 @@ async function runQuery(text) {
   const refused = data.insufficient_within_boundary;
   document.getElementById("answerHeading").textContent = refused ? "Not covered up to your bookmark" : `Answer up to Ch. ${data.current_chapter} (${Math.round(data.current_pct)}%)`;
   document.getElementById("statusDot").className = `w-2.5 h-2.5 rounded-full ${refused ? "bg-[#E57D5B]" : "bg-[#54B676]"}`;
-  document.getElementById("answerBox").textContent = data.answer_text;
+  renderAnswerBoxContent("answerBox", data.answer_text, refused ? [] : lastAnswerLinks, false);
   document.getElementById("citeCount").textContent = String(lastCitations.length);
   document.getElementById("safeFooterNote").innerHTML = `<iconify-icon icon="lucide:shield-check"></iconify-icon> ${refused ? "Kept upcoming chapters hidden" : "Only used chapters you've read"}`;
 
-  document.getElementById("readAnswerBox").textContent = data.answer_text;
+  renderAnswerBoxContent("readAnswerBox", data.answer_text, refused ? [] : lastAnswerLinks, true);
   document.getElementById("readBoundaryBadge").innerHTML = `<iconify-icon icon="lucide:shield-check"></iconify-icon> <span>${refused ? "Upcoming chapters stayed hidden" : "Spoiler-free up to " + Math.round(data.current_pct) + "%"}</span>`;
   renderRecapStyleBar();
   renderQuotes();

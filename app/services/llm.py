@@ -190,14 +190,25 @@ def _extract_topics_and_tools(pack: dict[str, Any] | None, ch_chunks: list[dict[
     return (tools + topics)[:5]
 
 
+def _chunk_ref(chunk: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Build lightweight navigation reference (page_num + chunk_id) for clickable jump links."""
+    if not chunk:
+        return None
+    return {
+        "chunk_id": int(chunk["id"]),
+        "chapter_num": int(chunk["chapter_num"]),
+        "page_num": int(chunk["page_num"]) if chunk.get("page_num") else None,
+    }
+
+
 def _build_catchup_variations(
     current_chapter: int,
     current_pct: float,
     chunks: list[dict[str, Any]],
     packs: list[dict[str, Any]],
     target_chapter: int | None = None,
-) -> tuple[dict[str, str], list[dict[str, Any]]]:
-    """Generate 3 distinct, zero-spoiler recap formats + matching source citations."""
+) -> tuple[dict[str, str], list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    """Generate 3 distinct, zero-spoiler recap formats + matching citations & per-bullet jump refs."""
     pack_by_ch = {int(p["chapter_num"]): p for p in packs}
     content_packs = [
         p for p in packs
@@ -224,9 +235,12 @@ def _build_catchup_variations(
             main_pts = [", ".join(tools[:3])] if tools else ["Covers core recipes in this chapter."]
             cited = t_chunks[:3]
         v1 = f"{t_title} — Main Points:\n" + "\n".join(f"- {pt} [Ch. {target_chapter}]" for pt in main_pts[:3])
+        v1_links = [r for r in (_chunk_ref(c) for c in cited) if r]
 
         tools_and_topics = _extract_topics_and_tools(tp, t_chunks)
         v2 = f"{t_short} — Concepts & Tools:\n- " + "; ".join(tools_and_topics[:5]) + f" [Ch. {target_chapter}]"
+        first_ref = _chunk_ref(t_chunks[0]) if t_chunks else (v1_links[0] if v1_links else None)
+        v2_links = [first_ref] if first_ref else []
 
         cur_pack = pack_by_ch.get(current_chapter)
         cur_label = _clean_chapter_label(cur_pack["title"]) if cur_pack else f"Ch. {current_chapter}"
@@ -235,6 +249,7 @@ def _build_catchup_variations(
             f"- Core takeaway: {main_pts[0]} [Ch. {target_chapter}]\n"
             f"- Key tools: {', '.join(tools_and_topics[:3])}. [Ch. {target_chapter}]"
         )
+        v3_links = [r for r in (_chunk_ref(cited[0]) if cited else first_ref, _chunk_ref(t_chunks[-1]) if t_chunks else first_ref) if r]
         return (
             {
                 "takeaways": _trim_to_word_budget(v1, 60),
@@ -242,12 +257,15 @@ def _build_catchup_variations(
                 "bridge": _trim_to_word_budget(v3, 60),
             },
             cited,
+            {"takeaways": v1_links, "toolkit": v2_links, "bridge": v3_links},
         )
 
     target_packs = (content_packs or packs)[-3:]
 
     # Variation 1: Key Takeaways (conceptual 1-sentence prose insight per chapter)
     v1_lines = [f"Key takeaways up to Ch. {current_chapter} ({current_pct:.0f}%):"]
+    v1_links: list[dict[str, Any]] = []
+    v2_links: list[dict[str, Any]] = []
     cited_general: list[dict[str, Any]] = []
     for p in target_packs[-2:]:
         ch_n = int(p["chapter_num"])
@@ -259,8 +277,16 @@ def _build_catchup_variations(
             insight = ", ".join(tools[:2]) if tools else "Core concepts introduced"
         v1_lines.append(f"- {label}: {insight} [Ch. {ch_n}]")
         prose_match = next((c for c in ch_list if not c.get("has_code")), ch_list[0] if ch_list else None)
+        code_match = next((c for c in ch_list if c.get("has_code")), prose_match)
         if prose_match:
             cited_general.append(prose_match)
+            ref1 = _chunk_ref(prose_match)
+            if ref1:
+                v1_links.append(ref1)
+        if code_match:
+            ref2 = _chunk_ref(code_match)
+            if ref2:
+                v2_links.append(ref2)
 
     # Variation 2: Concepts & Tools Cheat-Sheet (concrete APIs, patterns, & subtopics)
     v2_lines = [f"Concepts & tools covered ({current_pct:.0f}%):"]
@@ -273,23 +299,35 @@ def _build_catchup_variations(
 
     # Variation 3: Continuity Bridge (What you finished earlier -> Right where you paused)
     v3_lines = [f"Where you left off ({current_pct:.0f}%):"]
+    v3_links: list[dict[str, Any]] = []
     if len(target_packs) >= 2:
         prev_p = target_packs[-2]
         cur_p = target_packs[-1]
         prev_n, cur_n = int(prev_p["chapter_num"]), int(cur_p["chapter_num"])
-        prev_tools = _extract_topics_and_tools(prev_p, by_ch.get(prev_n, []))
-        prev_sum = ", ".join(prev_tools[:2]) or _extract_prose_insight(by_ch.get(prev_n, []), prev_p["title"], max_words=12)
-        cur_spot = _extract_prose_insight(by_ch.get(cur_n, []), cur_p["title"], max_words=16, latest=True)
+        prev_list, cur_list = by_ch.get(prev_n, []), by_ch.get(cur_n, [])
+        prev_tools = _extract_topics_and_tools(prev_p, prev_list)
+        prev_sum = ", ".join(prev_tools[:2]) or _extract_prose_insight(prev_list, prev_p["title"], max_words=12)
+        cur_spot = _extract_prose_insight(cur_list, cur_p["title"], max_words=16, latest=True)
         if not cur_spot:
-            cur_tools = _extract_topics_and_tools(cur_p, by_ch.get(cur_n, []))
+            cur_tools = _extract_topics_and_tools(cur_p, cur_list)
             cur_spot = cur_tools[0] if cur_tools else "Beginning this chapter"
         v3_lines.append(f"- Earlier ({_clean_chapter_label(prev_p['title'])}): {prev_sum}. [Ch. {prev_n}]")
         v3_lines.append(f"- Right here ({_clean_chapter_label(cur_p['title'])}): {cur_spot} [Ch. {cur_n}]")
+        for lst in (prev_list, list(reversed(cur_list))):
+            if lst:
+                r = _chunk_ref(lst[0])
+                if r:
+                    v3_links.append(r)
     elif target_packs:
         cur_p = target_packs[-1]
         cur_n = int(cur_p["chapter_num"])
-        cur_spot = _extract_prose_insight(by_ch.get(cur_n, []), cur_p["title"], max_words=22, latest=True)
+        cur_list = by_ch.get(cur_n, [])
+        cur_spot = _extract_prose_insight(cur_list, cur_p["title"], max_words=22, latest=True)
         v3_lines.append(f"- {_clean_chapter_label(cur_p['title'])}: {cur_spot} [Ch. {cur_n}]")
+        if cur_list:
+            r = _chunk_ref(cur_list[-1])
+            if r:
+                v3_links.append(r)
 
     return (
         {
@@ -298,6 +336,7 @@ def _build_catchup_variations(
             "bridge": _trim_to_word_budget("\n".join(v3_lines), 60),
         },
         cited_general or chunks[:3],
+        {"takeaways": v1_links, "toolkit": v2_links, "bridge": v3_links},
     )
 
 
@@ -314,7 +353,9 @@ def _deterministic_synthesis(
     pack_by_ch = {int(p["chapter_num"]): p for p in packs}
     intent = retrieval["intent"]
     recap_variations: dict[str, str] | None = None
+    recap_variation_links: dict[str, list[dict[str, Any]]] | None = None
     cited_chunks = chunks[:3]
+    answer_links: list[dict[str, Any]] = []
 
     if retrieval["insufficient_within_boundary"]:
         missing = ", ".join(retrieval["missing_terms"]) if retrieval["missing_terms"] else "this topic"
@@ -324,7 +365,7 @@ def _deterministic_synthesis(
         )
         return {
             "answer_text": _trim_to_word_budget(ans),
-            "citations": [{"chunk_id": c["id"], "chapter_num": c["chapter_num"], "chapter_title": pack_by_ch.get(int(c["chapter_num"]), {}).get("title", ""), "pct": c["progress_pct_end"], "text": c["text"]} for c in chunks[:2]],
+            "citations": [{"chunk_id": c["id"], "chapter_num": c["chapter_num"], "chapter_title": pack_by_ch.get(int(c["chapter_num"]), {}).get("title", ""), "page_num": c.get("page_num"), "pct": c["progress_pct_end"], "text": c["text"]} for c in chunks[:2]],
             "model_used": "fake-llm-guardrail-v1",
             "fallback_used": False,
             "cost_usd": 0.0,
@@ -333,8 +374,9 @@ def _deterministic_synthesis(
     if intent == "ambiguous_shorthand" and len(chunks) >= 2:
         bullets = [f"- {_summarize_chunk_snippet(c, max_words=18)}" for c in chunks[:2]]
         ans = "Two earlier concepts match within your boundary:\n" + "\n".join(bullets)
+        answer_links = [r for r in (_chunk_ref(c) for c in chunks[:2]) if r]
     elif intent == "catchup_break_delta":
-        recap_variations, cited_chunks = _build_catchup_variations(
+        recap_variations, cited_chunks, recap_variation_links = _build_catchup_variations(
             current_chapter,
             current_pct,
             chunks,
@@ -342,24 +384,31 @@ def _deterministic_synthesis(
             target_chapter=retrieval.get("target_chapter"),
         )
         ans = recap_variations.get(recap_style, recap_variations["takeaways"])
+        answer_links = recap_variation_links.get(recap_style, recap_variation_links["takeaways"])
     elif intent == "code_walkthrough":
         code_chunk = next((c for c in chunks if c.get("has_code")), chunks[0])
         prose_chunk = next((c for c in chunks if not c.get("has_code")), None)
         bullets = [f"- {_summarize_chunk_snippet(code_chunk, max_words=22)}"]
+        used = [code_chunk]
         if prose_chunk:
             bullets.append(f"- Context: {_summarize_chunk_snippet(prose_chunk, max_words=24)}")
+            used.append(prose_chunk)
         ans = f"Code walkthrough up to Ch. {current_chapter} ({current_pct:.0f}%):\n" + "\n".join(bullets)
+        answer_links = [r for r in (_chunk_ref(c) for c in used) if r]
     else:
         bullets = [f"- {_summarize_chunk_snippet(c, max_words=22)}" for c in chunks[:2]]
         ans = "\n".join(bullets)
+        answer_links = [r for r in (_chunk_ref(c) for c in chunks[:2]) if r]
 
     out: dict[str, Any] = {
         "answer_text": _trim_to_word_budget(ans),
+        "answer_links": answer_links,
         "citations": [
             {
                 "chunk_id": c["id"],
                 "chapter_num": c["chapter_num"],
                 "chapter_title": pack_by_ch.get(int(c["chapter_num"]), {}).get("title", ""),
+                "page_num": c.get("page_num"),
                 "pct": c["progress_pct_end"],
                 "text": c["text"],
             }
@@ -371,6 +420,7 @@ def _deterministic_synthesis(
     }
     if recap_variations is not None:
         out["recap_variations"] = recap_variations
+        out["recap_variation_links"] = recap_variation_links
     return out
 
 

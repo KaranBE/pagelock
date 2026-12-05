@@ -189,6 +189,7 @@ def handle_api(
             "insufficient_within_boundary": retrieval["insufficient_within_boundary"],
             "max_chunk_pct": retrieval["max_chunk_pct"],
             "answer_text": synth["answer_text"],
+            "answer_links": synth.get("answer_links", []),
             "citations": synth["citations"],
             "model_used": synth["model_used"],
             "fallback_used": synth["fallback_used"],
@@ -196,6 +197,8 @@ def handle_api(
         }
         if "recap_variations" in synth:
             res_body["recap_variations"] = synth["recap_variations"]
+        if "recap_variation_links" in synth:
+            res_body["recap_variation_links"] = synth["recap_variation_links"]
         return 200, res_body
 
     m = re.fullmatch(r"/api/v1/queries/(\d+)/citation", path)

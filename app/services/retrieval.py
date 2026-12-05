@@ -96,7 +96,7 @@ def get_bounded_chunks(
                 )
             prose_rows = conn.execute(
                 """
-                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
                 FROM chunks
                 WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ? AND has_code = 0 AND LENGTH(text) >= 50
                 ORDER BY seq_idx ASC
@@ -105,7 +105,7 @@ def get_bounded_chunks(
             ).fetchall()
             code_rows = conn.execute(
                 """
-                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
                 FROM chunks
                 WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ? AND has_code = 1
                 ORDER BY seq_idx ASC
@@ -143,7 +143,7 @@ def get_bounded_chunks(
             candidates = [
                 conn.execute(
                     """
-                    SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                    SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
                     FROM chunks
                     WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ? AND has_code = 0 AND LENGTH(text) >= 60
                     ORDER BY seq_idx ASC
@@ -153,7 +153,7 @@ def get_bounded_chunks(
                 ).fetchone(),
                 conn.execute(
                     """
-                    SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                    SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
                     FROM chunks
                     WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ? AND has_code = 0 AND LENGTH(text) >= 60
                     ORDER BY progress_pct_end DESC
@@ -163,7 +163,7 @@ def get_bounded_chunks(
                 ).fetchone(),
                 conn.execute(
                     """
-                    SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                    SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
                     FROM chunks
                     WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ? AND has_code = 1
                     ORDER BY progress_pct_end DESC
@@ -179,7 +179,7 @@ def get_bounded_chunks(
             if not any(c["chapter_num"] == ch_n for c in selected_chunks):
                 fallback = conn.execute(
                     """
-                    SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                    SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
                     FROM chunks
                     WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ?
                     ORDER BY progress_pct_end DESC
@@ -194,7 +194,7 @@ def get_bounded_chunks(
         if not selected_chunks:
             rows = conn.execute(
                 """
-                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
                 FROM chunks
                 WHERE book_id = ? AND progress_pct_end <= ?
                 ORDER BY progress_pct_end DESC
@@ -211,7 +211,7 @@ def get_bounded_chunks(
             fts_query = " OR ".join(f'"{tok}"' for tok in keywords)
             rows = conn.execute(
                 """
-                SELECT c.id, c.chapter_num, c.seq_idx, c.progress_pct_start, c.progress_pct_end,
+                SELECT c.id, c.chapter_num, c.seq_idx, c.page_num, c.progress_pct_start, c.progress_pct_end,
                        c.text, c.has_code, bm25(chunks_fts) AS rank
                 FROM chunks_fts
                 JOIN chunks c ON chunks_fts.rowid = c.id
@@ -225,7 +225,7 @@ def get_bounded_chunks(
         if not code_matches:
             rows = conn.execute(
                 """
-                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
                 FROM chunks
                 WHERE book_id = ? AND progress_pct_end <= ? AND has_code = 1
                 ORDER BY CASE WHEN LENGTH(text) >= 60 THEN 0 ELSE 1 END ASC, progress_pct_end DESC
@@ -239,7 +239,7 @@ def get_bounded_chunks(
             lead = code_matches[0]
             ctx = conn.execute(
                 """
-                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
                 FROM chunks
                 WHERE book_id = ? AND chapter_num = ? AND seq_idx < ? AND has_code = 0 AND progress_pct_end <= ?
                 ORDER BY seq_idx DESC
@@ -257,7 +257,7 @@ def get_bounded_chunks(
         fts_query = " OR ".join(f'"{tok}"' for tok in keywords)
         rows = conn.execute(
             """
-            SELECT c.id, c.chapter_num, c.seq_idx, c.progress_pct_start, c.progress_pct_end,
+            SELECT c.id, c.chapter_num, c.seq_idx, c.page_num, c.progress_pct_start, c.progress_pct_end,
                    c.text, c.has_code, bm25(chunks_fts) AS rank
             FROM chunks_fts
             JOIN chunks c ON chunks_fts.rowid = c.id
@@ -277,7 +277,7 @@ def get_bounded_chunks(
         if want_locks:
             rows = conn.execute(
                 """
-                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
                 FROM chunks
                 WHERE book_id = ? AND progress_pct_end <= ?
                   AND (LOWER(text) LIKE '%two-phase locking%' OR LOWER(text) LIKE '%mvcc%' OR LOWER(text) LIKE '%lock%')
@@ -302,7 +302,7 @@ def get_bounded_chunks(
             content_chs = [int(p["chapter_num"]) for p in packs if not _is_front_matter_title(p["title"])]
             fallback_rows = conn.execute(
                 """
-                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
                 FROM chunks
                 WHERE book_id = ? AND progress_pct_end <= ? AND has_code = 0 AND LENGTH(text) >= 60
                 ORDER BY progress_pct_end ASC
