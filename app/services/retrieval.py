@@ -114,11 +114,11 @@ def get_bounded_chunks(
                 (book_id, ch_n, current_pct),
             ).fetchall()
             sampled_prose: list[dict[str, Any]] = []
-            if len(prose_rows) <= 16:
+            if len(prose_rows) <= 32:
                 sampled_prose = [dict(r) for r in prose_rows]
             else:
-                step = (len(prose_rows) - 1) / 15.0
-                idxs = sorted({round(i * step) for i in range(16)})
+                step = (len(prose_rows) - 1) / 31.0
+                idxs = sorted({round(i * step) for i in range(32)})
                 sampled_prose = [dict(prose_rows[i]) for i in idxs]
             selected = sampled_prose + [dict(r) for r in code_rows]
             selected.sort(key=lambda c: float(c["progress_pct_end"]))

@@ -107,7 +107,7 @@ def _extract_distinct_main_points(
             low = s.lower()
             if s.endswith(("functools.", "e.g.", "i.e.")) or len(s.split()) < 6:
                 continue
-            if low.startswith(("simply ", "this problem is easily")) or any(v in low for v in ("this task", "such files", "such operations")):
+            if low.startswith(("simply ", "this problem is easily")) or "this task" in low:
                 continue
             words = s.split()
             txt = s if len(words) <= max_words_each else (" ".join(words[:max_words_each]).rstrip(",;:") + "...")
