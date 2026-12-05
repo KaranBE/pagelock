@@ -138,7 +138,8 @@ def handle_api(
         retrieval = get_bounded_chunks(conn, book_id, current_pct, query_text)
         retrieval_ms = int((time.monotonic() - t0) * 1000)
 
-        synth = synthesize_answer(book["title"], query_text, current_ch, current_pct, retrieval)
+        recap_style = str(payload.get("recap_style", "takeaways")).strip() or "takeaways"
+        synth = synthesize_answer(book["title"], query_text, current_ch, current_pct, retrieval, recap_style=recap_style)
         now = utc_now_iso()
         q_cur = conn.execute(
             """
@@ -179,7 +180,7 @@ def handle_api(
             },
         )
         conn.commit()
-        return 200, {
+        res_body = {
             "query_id": query_id,
             "book_id": book_id,
             "current_chapter": current_ch,
@@ -193,6 +194,9 @@ def handle_api(
             "fallback_used": synth["fallback_used"],
             "latency_ms": synth["latency_ms"],
         }
+        if "recap_variations" in synth:
+            res_body["recap_variations"] = synth["recap_variations"]
+        return 200, res_body
 
     m = re.fullmatch(r"/api/v1/queries/(\d+)/citation", path)
     if method == "POST" and m:

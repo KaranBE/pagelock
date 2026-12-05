@@ -73,19 +73,60 @@ def get_bounded_chunks(
         real_packs = [p for p in packs if not _is_front_matter_title(p["title"])]
         target_packs = (real_packs or list(packs))[-3:]
         selected_chunks: list[dict[str, Any]] = []
+        seen_ids: set[int] = set()
         for p in target_packs:
-            row = conn.execute(
-                """
-                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
-                FROM chunks
-                WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ?
-                ORDER BY has_code ASC, progress_pct_end DESC
-                LIMIT 1
-                """,
-                (book_id, int(p["chapter_num"]), current_pct),
-            ).fetchone()
-            if row:
-                selected_chunks.append(dict(row))
+            ch_n = int(p["chapter_num"])
+            candidates = [
+                conn.execute(
+                    """
+                    SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                    FROM chunks
+                    WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ? AND has_code = 0 AND LENGTH(text) >= 60
+                    ORDER BY seq_idx ASC
+                    LIMIT 1
+                    """,
+                    (book_id, ch_n, current_pct),
+                ).fetchone(),
+                conn.execute(
+                    """
+                    SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                    FROM chunks
+                    WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ? AND has_code = 0 AND LENGTH(text) >= 60
+                    ORDER BY progress_pct_end DESC
+                    LIMIT 1
+                    """,
+                    (book_id, ch_n, current_pct),
+                ).fetchone(),
+                conn.execute(
+                    """
+                    SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                    FROM chunks
+                    WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ? AND has_code = 1
+                    ORDER BY progress_pct_end DESC
+                    LIMIT 1
+                    """,
+                    (book_id, ch_n, current_pct),
+                ).fetchone(),
+            ]
+            for row in candidates:
+                if row and int(row["id"]) not in seen_ids:
+                    seen_ids.add(int(row["id"]))
+                    selected_chunks.append(dict(row))
+            if not any(c["chapter_num"] == ch_n for c in selected_chunks):
+                fallback = conn.execute(
+                    """
+                    SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                    FROM chunks
+                    WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ?
+                    ORDER BY progress_pct_end DESC
+                    LIMIT 1
+                    """,
+                    (book_id, ch_n, current_pct),
+                ).fetchone()
+                if fallback and int(fallback["id"]) not in seen_ids:
+                    seen_ids.add(int(fallback["id"]))
+                    selected_chunks.append(dict(fallback))
+        selected_chunks.sort(key=lambda c: float(c["progress_pct_end"]))
         if not selected_chunks:
             rows = conn.execute(
                 """

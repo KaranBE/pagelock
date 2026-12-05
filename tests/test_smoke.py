@@ -268,11 +268,14 @@ class KindleCompanionSmokeTests(unittest.TestCase):
         self.assertIn("suggestions", book)
         self.assertIn("Data Structures", book["suggestions"]["recap"])
 
-        # 1) Recap prior chapter
+        # 1) Recap prior chapter + verify all 3 recap variations stay <=60 words
         _, r_recap = handle_api(self.conn, "POST", f"/api/v1/books/{bid}/query", {"query": book["suggestions"]["recap"]})
         self.assertEqual(r_recap["intent_type"], "catchup_break_delta")
         self.assertFalse(r_recap["insufficient_within_boundary"])
         self.assertIn("Data Structures", r_recap["answer_text"])
+        self.assertEqual(set(r_recap["recap_variations"].keys()), {"takeaways", "toolkit", "bridge"})
+        for txt in r_recap["recap_variations"].values():
+            self.assertLessEqual(len(txt.split()), 60)
 
         # 2) Find an earlier concept
         _, r_concept = handle_api(self.conn, "POST", f"/api/v1/books/{bid}/query", {"query": "Find an earlier concept"})

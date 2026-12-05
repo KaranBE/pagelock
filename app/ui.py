@@ -218,6 +218,13 @@ HTML_PAGE = """<!DOCTYPE html>
               </div>
             </div>
 
+            <div id="recapStyleBar" class="mt-3 hidden flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span class="text-[#88877F] font-semibold mr-1">Recap style:</span>
+              <button type="button" data-style="takeaways" class="recap-style-btn spring rounded-full bg-[#30343B] text-white px-3 py-1 font-semibold">1. Key Takeaways</button>
+              <button type="button" data-style="toolkit" class="recap-style-btn spring rounded-full bg-[#F3EEE7] text-[#30343B] px-3 py-1 font-semibold">2. Concepts &amp; Tools</button>
+              <button type="button" data-style="bridge" class="recap-style-btn spring rounded-full bg-[#F3EEE7] text-[#30343B] px-3 py-1 font-semibold">3. Where I Left Off</button>
+            </div>
+
             <div id="answerBox" class="sc-answer-box"></div>
 
             <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
@@ -523,15 +530,45 @@ function renderQuotes() {
   }).join("");
 }
 
+let lastRecapVariations = null;
+let activeRecapStyle = "takeaways";
+
+function renderRecapStyleBar() {
+  const bar = document.getElementById("recapStyleBar");
+  if (!lastRecapVariations) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.querySelectorAll(".recap-style-btn").forEach(btn => {
+    const active = btn.dataset.style === activeRecapStyle;
+    btn.className = active
+      ? "recap-style-btn spring rounded-full bg-[#30343B] text-white px-3 py-1 font-semibold"
+      : "recap-style-btn spring rounded-full bg-[#F3EEE7] text-[#30343B] px-3 py-1 font-semibold";
+  });
+}
+
+document.querySelectorAll(".recap-style-btn").forEach(btn => {
+  btn.onclick = () => {
+    if (!lastRecapVariations) return;
+    activeRecapStyle = btn.dataset.style;
+    const text = lastRecapVariations[activeRecapStyle] || lastRecapVariations.takeaways;
+    document.getElementById("answerBox").textContent = text;
+    document.getElementById("readAnswerBox").textContent = text;
+    renderRecapStyleBar();
+  };
+});
+
 async function runQuery(text) {
   if (!activeBookId || !text.trim()) return;
   const data = await api(`/api/v1/books/${activeBookId}/query`, {
     method: "POST",
     headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({query: text})
+    body: JSON.stringify({query: text, recap_style: activeRecapStyle})
   });
   lastQueryId = data.query_id;
   lastCitations = data.citations || [];
+  lastRecapVariations = data.recap_variations || null;
   quotesExpanded = false;
   fullQuoteMode = false;
 
@@ -545,6 +582,7 @@ async function runQuery(text) {
 
   document.getElementById("readAnswerBox").textContent = data.answer_text;
   document.getElementById("readBoundaryBadge").innerHTML = `<iconify-icon icon="lucide:shield-check"></iconify-icon> <span>${refused ? "Upcoming chapters stayed hidden" : "Spoiler-free up to " + Math.round(data.current_pct) + "%"}</span>`;
+  renderRecapStyleBar();
   renderQuotes();
 }
 
