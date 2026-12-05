@@ -277,6 +277,15 @@ class KindleCompanionSmokeTests(unittest.TestCase):
         for txt in r_recap["recap_variations"].values():
             self.assertLessEqual(len(txt.split()), 60)
 
+        # 1b) Explicit chapter request ("Recap chapter 1") focuses on Chapter 1 and blocks unread Chapter 2
+        handle_api(self.conn, "POST", f"/api/v1/books/{bid}/progress", {"current_pct": 50.0, "input_mode": "pill"})
+        _, r_ch1 = handle_api(self.conn, "POST", f"/api/v1/books/{bid}/query", {"query": "Recap chapter 1"})
+        self.assertFalse(r_ch1["insufficient_within_boundary"])
+        self.assertIn("[Ch. 1]", r_ch1["answer_text"])
+        _, r_ch2_blocked = handle_api(self.conn, "POST", f"/api/v1/books/{bid}/query", {"query": "Recap chapter 2"})
+        self.assertTrue(r_ch2_blocked["insufficient_within_boundary"])
+        handle_api(self.conn, "POST", f"/api/v1/books/{bid}/progress", {"current_pct": 100.0, "input_mode": "pill"})
+
         # 2) Find an earlier concept
         _, r_concept = handle_api(self.conn, "POST", f"/api/v1/books/{bid}/query", {"query": "Find an earlier concept"})
         self.assertEqual(r_concept["intent_type"], "ambiguous_shorthand")

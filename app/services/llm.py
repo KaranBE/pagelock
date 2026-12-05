@@ -74,32 +74,82 @@ def _extract_prose_insight(ch_chunks: list[dict[str, Any]], ch_title: str, max_w
     pool = list(reversed(prose)) if latest else prose
     for c in pool:
         body = _strip_chapter_header(c["text"], ch_title)
+        body = re.sub(r"\s*\|\s*\d+\b", " ", body)
+        body = re.sub(r"^(?:Problem|Solution|Discussion)\s+", "", body)
         sents = re.split(r"(?<=[.!?])\s+", body)
         for s in sents:
-            words = s.split()
-            if len(words) < 6:
+            s_clean = re.sub(r"\s+", " ", s).strip()
+            words = s_clean.split()
+            if len(words) < 6 or s_clean.startswith(("For example:", "If you get this error")):
                 continue
             if len(words) <= max_words:
-                return s
+                return s_clean
             return " ".join(words[:max_words]).rstrip(",;:") + "..."
     return ""
+
+
+def _extract_distinct_main_points(ch_chunks: list[dict[str, Any]], ch_title: str, count: int = 3, max_words_each: int = 16) -> list[str]:
+    """Sample distinct prose main points (preferring Solution statements) across one chapter."""
+    prose = [c for c in ch_chunks if not c.get("has_code")]
+    if not prose:
+        return []
+
+    solutions: list[str] = []
+    for chunk in prose:
+        clean = re.sub(r"\s+", " ", chunk["text"]).strip()
+        for m in re.finditer(r"\bSolution\s+([^?!]{22,120}\.)", clean):
+            s = m.group(1).strip()
+            if s.endswith(("functools.", "e.g.", "i.e.")) or len(s.split()) < 6:
+                continue
+            words = s.split()
+            solutions.append(" ".join(words[:max_words_each]).rstrip(",;:") + ("..." if len(words) > max_words_each else ""))
+    if len(solutions) >= 2:
+        if len(solutions) <= count:
+            return solutions
+        step = (len(solutions) - 1) / max(count - 1, 1)
+        return [solutions[round(i * step)] for i in range(count)]
+
+    points: list[str] = []
+    seen_prefixes: set[str] = set()
+    if len(prose) <= count:
+        selected = prose
+    else:
+        step = (len(prose) - 1) / max(count - 1, 1)
+        selected = [prose[round(i * step)] for i in range(count)]
+
+    for chunk in selected:
+        pt = _extract_prose_insight([chunk], ch_title, max_words=max_words_each, latest=False)
+        key = pt[:24].lower()
+        if pt and key not in seen_prefixes and not pt.lower().startswith(("all programs need", "as you can see", "last, but not least")):
+            seen_prefixes.add(key)
+            points.append(pt)
+    if not points:
+        fallback = _extract_prose_insight(prose, ch_title, max_words=max_words_each, latest=False)
+        if fallback:
+            points.append(fallback)
+    return points
 
 
 def _extract_topics_and_tools(pack: dict[str, Any] | None, ch_chunks: list[dict[str, Any]]) -> list[str]:
     """Extract concise API symbols and subtopic names from a chapter up to the bookmark."""
     tools: list[str] = []
+    api_pat = re.compile(
+        r"\b([a-zA-Z_]\w*\.[a-zA-Z_]\w*|(?:open|print|round|sorted|zip|gzip|bz2|pickle|csv|json|deque|heapq|Decimal|StringIO|fnmatch|yield)\b)"
+    )
     for c in ch_chunks:
-        if c.get("has_code"):
-            for m in re.finditer(r"\b([a-zA-Z_]\w*\.[a-zA-Z_]\w*|deque|heapq|Decimal|round|fnmatch|sorted|zip|yield)\b", c["text"]):
-                sym = m.group(1)
-                if sym.lower().endswith((".txt", ".py", ".csv", ".json", ".xml", ".html", ".md", ".log")):
-                    continue
-                tok = f"`{sym}`"
-                if tok not in tools:
-                    tools.append(tok)
-                if len(tools) >= 2:
-                    break
-        if len(tools) >= 2:
+        for m in api_pat.finditer(c["text"]):
+            sym = m.group(1)
+            low = sym.lower()
+            if low.endswith((".txt", ".py", ".csv", ".json", ".xml", ".html", ".md", ".log", ".bin", ".gz", ".bz2")):
+                continue
+            if low.startswith(("chapter.", "e.g")) or sym[0].isdigit():
+                continue
+            tok = f"`{sym}`"
+            if tok not in tools:
+                tools.append(tok)
+            if len(tools) >= 3:
+                break
+        if len(tools) >= 3:
             break
 
     topics: list[str] = []
@@ -109,12 +159,26 @@ def _extract_topics_and_tools(pack: dict[str, Any] | None, ch_chunks: list[dict[
             raw = raw.split("):", 1)[1].strip()
         for part in raw.split(";"):
             topic = re.sub(r"^\d+\.\d+\.?\s*", "", part.strip()).strip().rstrip(".")
-            if topic and len(topic) <= 44 and topic not in topics:
-                topics.append(topic)
-            if len(topics) >= 2:
+            if topic:
+                if len(topic) > 46:
+                    topic = topic[:43].rsplit(" ", 1)[0] + "..."
+                if topic not in topics:
+                    topics.append(topic)
+            if len(topics) >= 3:
                 break
 
-    return (tools + topics)[:4]
+    # Also scan section headings inside retrieved chapter chunks for broader coverage.
+    for c in ch_chunks:
+        for m in re.finditer(r"\b\d+\.\d+\.\s+([A-Z][^|.\n]{5,46})", c["text"]):
+            t = m.group(1).strip().rstrip(".")
+            if t not in topics and not any(t.lower() in x.lower() for x in topics):
+                topics.append(t)
+            if len(topics) >= 4:
+                break
+        if len(topics) >= 4:
+            break
+
+    return (tools + topics)[:5]
 
 
 def _build_catchup_variations(
@@ -122,6 +186,7 @@ def _build_catchup_variations(
     current_pct: float,
     chunks: list[dict[str, Any]],
     packs: list[dict[str, Any]],
+    target_chapter: int | None = None,
 ) -> dict[str, str]:
     """Generate 3 distinct, zero-spoiler recap formats grounded strictly in bounded content."""
     pack_by_ch = {int(p["chapter_num"]): p for p in packs}
@@ -129,11 +194,41 @@ def _build_catchup_variations(
         p for p in packs
         if not any(w in p["title"].lower() for w in ("front matter", "copyright", "preface", "table of contents", "index"))
     ]
-    target_packs = (content_packs or packs)[-3:]
 
     by_ch: dict[int, list[dict[str, Any]]] = {}
     for c in chunks:
         by_ch.setdefault(int(c["chapter_num"]), []).append(c)
+
+    # Specific-chapter recap mode (e.g. "Recap chapter 5"): focus entirely on that chapter's main points.
+    if target_chapter is not None and target_chapter in pack_by_ch:
+        tp = pack_by_ch[target_chapter]
+        t_chunks = by_ch.get(target_chapter, [])
+        t_title = tp["title"]
+        t_short = _clean_chapter_label(t_title)
+
+        main_pts = _extract_distinct_main_points(t_chunks, t_title, count=3, max_words_each=15)
+        if not main_pts:
+            tools = _extract_topics_and_tools(tp, t_chunks)
+            main_pts = [", ".join(tools[:3])] if tools else ["Covers core recipes in this chapter."]
+        v1 = f"{t_title} — Main Points:\n" + "\n".join(f"- {pt} [Ch. {target_chapter}]" for pt in main_pts[:3])
+
+        tools_and_topics = _extract_topics_and_tools(tp, t_chunks)
+        v2 = f"{t_short} — Concepts & Tools:\n- " + "; ".join(tools_and_topics[:5]) + f" [Ch. {target_chapter}]"
+
+        cur_pack = pack_by_ch.get(current_chapter)
+        cur_label = _clean_chapter_label(cur_pack["title"]) if cur_pack else f"Ch. {current_chapter}"
+        v3 = (
+            f"{t_short} recap (you are at {cur_label}, {current_pct:.0f}%):\n"
+            f"- Core takeaway: {main_pts[0]} [Ch. {target_chapter}]\n"
+            f"- Key tools: {', '.join(tools_and_topics[:3])}. [Ch. {target_chapter}]"
+        )
+        return {
+            "takeaways": _trim_to_word_budget(v1, 60),
+            "toolkit": _trim_to_word_budget(v2, 60),
+            "bridge": _trim_to_word_budget(v3, 60),
+        }
+
+    target_packs = (content_packs or packs)[-3:]
 
     # Variation 1: Key Takeaways (conceptual 1-sentence prose insight per chapter)
     v1_lines = [f"Key takeaways up to Ch. {current_chapter} ({current_pct:.0f}%):"]
@@ -163,7 +258,10 @@ def _build_catchup_variations(
         prev_n, cur_n = int(prev_p["chapter_num"]), int(cur_p["chapter_num"])
         prev_tools = _extract_topics_and_tools(prev_p, by_ch.get(prev_n, []))
         prev_sum = ", ".join(prev_tools[:2]) or _extract_prose_insight(by_ch.get(prev_n, []), prev_p["title"], max_words=12)
-        cur_spot = _extract_prose_insight(by_ch.get(cur_n, []), cur_p["title"], max_words=16, latest=True) or "Started chapter"
+        cur_spot = _extract_prose_insight(by_ch.get(cur_n, []), cur_p["title"], max_words=16, latest=True)
+        if not cur_spot:
+            cur_tools = _extract_topics_and_tools(cur_p, by_ch.get(cur_n, []))
+            cur_spot = cur_tools[0] if cur_tools else "Beginning this chapter"
         v3_lines.append(f"- Earlier ({_clean_chapter_label(prev_p['title'])}): {prev_sum}. [Ch. {prev_n}]")
         v3_lines.append(f"- Right here ({_clean_chapter_label(cur_p['title'])}): {cur_spot} [Ch. {cur_n}]")
     elif target_packs:
@@ -210,7 +308,13 @@ def _deterministic_synthesis(
         bullets = [f"- {_summarize_chunk_snippet(c, max_words=18)}" for c in chunks[:2]]
         ans = "Two earlier concepts match within your boundary:\n" + "\n".join(bullets)
     elif intent == "catchup_break_delta":
-        recap_variations = _build_catchup_variations(current_chapter, current_pct, chunks, packs)
+        recap_variations = _build_catchup_variations(
+            current_chapter,
+            current_pct,
+            chunks,
+            packs,
+            target_chapter=retrieval.get("target_chapter"),
+        )
         ans = recap_variations.get(recap_style, recap_variations["takeaways"])
     elif intent == "code_walkthrough":
         code_chunk = next((c for c in chunks if c.get("has_code")), chunks[0])

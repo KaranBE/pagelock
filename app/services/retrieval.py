@@ -23,7 +23,7 @@ STOP_WORDS = {
 def classify_intent(query_text: str) -> str:
     """Classify reader request into one of the five PRD intent paths."""
     q = query_text.lower()
-    if any(k in q for k in ("catch me up", "recap", "break", "remind me", "forgot", "before i read", "prior chapter")):
+    if any(k in q for k in ("catch me up", "recap", "summarize", "summary", "main points", "break", "remind me", "forgot", "before i read", "prior chapter")):
         return "catchup_break_delta"
     if any(k in q for k in ("listing", "code", "function", "snippet", "walk through", "walkthrough", "example")):
         return "code_walkthrough"
@@ -32,6 +32,26 @@ def classify_intent(query_text: str) -> str:
     if any(k in q for k in ("what is", "explain", "compare", "vs", "why avoid", "consensus", "mean")):
         return "concept_xray"
     return "concept_xray"
+
+
+def _resolve_requested_chapter(conn: sqlite3.Connection, book_id: int, query_text: str) -> sqlite3.Row | None:
+    """Match an explicit 'chapter N' / 'ch. N' mention against book chapter titles or numbers."""
+    m = re.search(r"\b(?:chapter|ch\.?)\s*(\d+)\b", query_text, re.I)
+    if not m:
+        return None
+    req_num = int(m.group(1))
+    all_chs = conn.execute(
+        "SELECT chapter_num, title, progress_pct_start, progress_pct_end, static_summary FROM chapters WHERE book_id = ? ORDER BY chapter_num ASC",
+        (book_id,),
+    ).fetchall()
+    pat = re.compile(rf"\bchapter\s+{req_num}\b", re.I)
+    for row in all_chs:
+        if pat.search(row["title"]):
+            return row
+    for row in all_chs:
+        if int(row["chapter_num"]) == req_num:
+            return row
+    return None
 
 
 def _extract_keywords(query_text: str) -> list[str]:
@@ -60,7 +80,51 @@ def get_bounded_chunks(
     keywords = _extract_keywords(query_text)
 
     if intent == "catchup_break_delta":
-        # Pick representative non-code chunks from up to the last 3 chapters read (skipping front matter if content read).
+        req_ch = _resolve_requested_chapter(conn, book_id, query_text)
+        if req_ch is not None:
+            ch_n = int(req_ch["chapter_num"])
+            if float(req_ch["progress_pct_start"]) > current_pct:
+                return _build_retrieval_result(
+                    conn,
+                    book_id,
+                    current_pct,
+                    intent,
+                    keywords,
+                    [],
+                    target_chapter=ch_n,
+                    forced_missing=[req_ch["title"]],
+                )
+            prose_rows = conn.execute(
+                """
+                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                FROM chunks
+                WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ? AND has_code = 0 AND LENGTH(text) >= 50
+                ORDER BY seq_idx ASC
+                """,
+                (book_id, ch_n, current_pct),
+            ).fetchall()
+            code_rows = conn.execute(
+                """
+                SELECT id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code
+                FROM chunks
+                WHERE book_id = ? AND chapter_num = ? AND progress_pct_end <= ? AND has_code = 1
+                ORDER BY seq_idx ASC
+                LIMIT 4
+                """,
+                (book_id, ch_n, current_pct),
+            ).fetchall()
+            sampled_prose: list[dict[str, Any]] = []
+            if len(prose_rows) <= 16:
+                sampled_prose = [dict(r) for r in prose_rows]
+            else:
+                step = (len(prose_rows) - 1) / 15.0
+                idxs = sorted({round(i * step) for i in range(16)})
+                sampled_prose = [dict(prose_rows[i]) for i in idxs]
+            selected = sampled_prose + [dict(r) for r in code_rows]
+            selected.sort(key=lambda c: float(c["progress_pct_end"]))
+            return _build_retrieval_result(conn, book_id, current_pct, intent, keywords, selected, target_chapter=ch_n)
+
+        # Pick representative prose + code chunks from up to the last 3 chapters read (skipping front matter if content read).
         packs = conn.execute(
             """
             SELECT chapter_num, title, progress_pct_start, progress_pct_end
@@ -267,6 +331,9 @@ def _build_retrieval_result(
     intent: str,
     keywords: list[str],
     chunks: list[dict[str, Any]],
+    *,
+    target_chapter: int | None = None,
+    forced_missing: list[str] | None = None,
 ) -> dict[str, Any]:
     """Evaluate boundary coverage confidence and package Static Chapter-Packs."""
     packs = [
@@ -286,10 +353,12 @@ def _build_retrieval_result(
     joined_text = " ".join(c["text"].lower() for c in chunks)
     distinctive_terms = [t for t in keywords if t in {"raft", "2pc", "saga", "quorum", "quorums", "consensus", "merkle"}]
     matched_terms = [t for t in keywords if t in joined_text]
-    unmet_distinctive = [t for t in distinctive_terms if t not in joined_text]
+    unmet_distinctive = forced_missing or [t for t in distinctive_terms if t not in joined_text]
 
     insufficient = False
-    if intent == "catchup_break_delta":
+    if forced_missing:
+        insufficient = True
+    elif intent == "catchup_break_delta":
         insufficient = len(chunks) == 0 and len(packs) == 0
     elif intent in {"code_walkthrough", "ambiguous_shorthand"}:
         if not chunks:
@@ -309,6 +378,7 @@ def _build_retrieval_result(
 
     return {
         "intent": intent,
+        "target_chapter": target_chapter,
         "chunks": chunks,
         "chapter_packs": packs,
         "insufficient_within_boundary": insufficient,
