@@ -1,0 +1,158 @@
+"""End-to-end smoke and zero-spoiler boundary tests (runs offline with FAKE_LLM=1)."""
+
+from __future__ import annotations
+
+import base64
+import io
+import os
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from app.db import get_connection, init_db
+from app.server import handle_api
+
+
+def _build_epub_bytes(encrypted: bool = False) -> bytes:
+    """Create a minimal in-memory valid or DRM-protected EPUB archive."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("mimetype", "application/epub+zip")
+        zf.writestr(
+            "META-INF/container.xml",
+            '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        )
+        zf.writestr(
+            "OEBPS/content.opf",
+            '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Systems Mini Book</dc:title><dc:creator>Test Author</dc:creator></metadata>'
+            '<manifest><item id="c1" href="ch1.xhtml"/><item id="c2" href="ch2.xhtml"/></manifest>'
+            '<spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>',
+        )
+        zf.writestr(
+            "OEBPS/ch1.xhtml",
+            "<html><body><h1>Chapter 1 Logging</h1><p>Write-ahead logs persist sequential mutations safely before modifying B-tree pages.</p>"
+            "<pre>def write_wal(rec): fd.write(rec)</pre></body></html>",
+        )
+        zf.writestr(
+            "OEBPS/ch2.xhtml",
+            "<html><body><h1>Chapter 2 Quorum Consensus</h1><p>Raft leader election elects one node per term using randomized timers.</p></body></html>",
+        )
+        if encrypted:
+            zf.writestr(
+                "META-INF/encryption.xml",
+                '<encryption><EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#"/></encryption>',
+            )
+    return buf.getvalue()
+
+
+class KindleCompanionSmokeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        os.environ["FAKE_LLM"] = "1"
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmpdir.name) / "test.db"
+        init_db(db_path=self.db_path, seed=True)
+        self.conn = get_connection(self.db_path)
+
+    def tearDown(self) -> None:
+        self.conn.close()
+        self.tmpdir.cleanup()
+
+    def test_zero_spoiler_boundary_enforced_and_unlocks_on_progress(self) -> None:
+        status, data = handle_api(self.conn, "GET", "/api/v1/books")
+        self.assertEqual(status, 200)
+        book_id = data["books"][0]["id"]
+        self.assertEqual(data["books"][0]["progress"]["current_pct"], 32.0)
+
+        # At 32% (Ch. 4), Raft (Ch. 9) MUST be blocked with a clean refusal.
+        s_blocked, res_blocked = handle_api(
+            self.conn,
+            "POST",
+            f"/api/v1/books/{book_id}/query",
+            {"query": "What consensus protocol does this book recommend? Raft?"},
+        )
+        self.assertEqual(s_blocked, 200)
+        self.assertTrue(res_blocked["insufficient_within_boundary"])
+        self.assertLessEqual(res_blocked["max_chunk_pct"], 32.0)
+        self.assertNotIn("randomized election timeouts", res_blocked["answer_text"].lower())
+
+        # Advance to 95% (Ch. 9) -> Raft unlocks cleanly within <=60 words and [Ch. 9] citation.
+        handle_api(self.conn, "POST", f"/api/v1/books/{book_id}/progress", {"current_pct": 95.0, "input_mode": "pill"})
+        s_open, res_open = handle_api(
+            self.conn,
+            "POST",
+            f"/api/v1/books/{book_id}/query",
+            {"query": "What consensus protocol does this book recommend? Raft?"},
+        )
+        self.assertEqual(s_open, 200)
+        self.assertFalse(res_open["insufficient_within_boundary"])
+        self.assertIn("[Ch. 9]", res_open["answer_text"])
+        self.assertLessEqual(len(res_open["answer_text"].split()), 60)
+
+    def test_ambiguous_shorthand_returns_top2_bounded_candidates(self) -> None:
+        status, res = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/books/1/query",
+            {"query": "What's that lock thing from earlier?"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(res["intent_type"], "ambiguous_shorthand")
+        self.assertIn("[Ch. 2]", res["answer_text"])
+        self.assertIn("[Ch. 3]", res["answer_text"])
+        self.assertLessEqual(res["max_chunk_pct"], 32.0)
+
+    def test_drm_rejection_and_clean_epub_ingest_plus_toc_audit(self) -> None:
+        # Reject .azw DRM extension
+        s_azw, err_azw = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/books",
+            {"filename": "locked.azw", "content_base64": base64.b64encode(b"fake").decode()},
+        )
+        self.assertEqual(s_azw, 400)
+        self.assertIn("DRM", err_azw["error"])
+
+        # Reject encrypted EPUB with encryption.xml
+        s_enc, err_enc = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/books",
+            {"filename": "drm.epub", "content_base64": base64.b64encode(_build_epub_bytes(encrypted=True)).decode()},
+        )
+        self.assertEqual(s_enc, 400)
+        self.assertIn("DRM-free", err_enc["error"])
+
+        # Accept valid DRM-free EPUB + preserve code chunk + verify TOC audit + delete
+        s_ok, ok_book = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/books",
+            {"filename": "systems.epub", "content_base64": base64.b64encode(_build_epub_bytes(encrypted=False)).decode()},
+        )
+        self.assertEqual(s_ok, 201)
+        new_id = ok_book["book_id"]
+
+        s_toc, toc_res = handle_api(
+            self.conn,
+            "PATCH",
+            f"/api/v1/books/{new_id}/toc",
+            {"chapter_num": 1, "new_pct_end": 55.0},
+        )
+        self.assertEqual(s_toc, 200)
+        self.assertEqual(toc_res["new_pct_end"], 55.0)
+        audit_cnt = self.conn.execute("SELECT COUNT(*) FROM toc_edit_log WHERE book_id = ?", (new_id,)).fetchone()[0]
+        self.assertEqual(audit_cnt, 1)
+
+        s_tel, tel_res = handle_api(self.conn, "GET", "/api/v1/telemetry")
+        self.assertEqual(s_tel, 200)
+        self.assertTrue(any(e["event_name"] == "toc_edited" for e in tel_res["events"]))
+
+        s_del, _ = handle_api(self.conn, "DELETE", f"/api/v1/books/{new_id}")
+        self.assertEqual(s_del, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()
