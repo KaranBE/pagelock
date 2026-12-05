@@ -40,6 +40,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
       <nav class="hidden md:flex items-center gap-2 bg-[#EFECE7] p-1 rounded-full text-xs font-semibold">
         <button id="navWorkspace" class="spring rounded-full bg-white text-[#30343B] px-4 py-1.5 shadow-sm">Workspace</button>
+        <button id="navRead" class="spring rounded-full text-[#6B6E72] px-4 py-1.5">Read &amp; Resume</button>
         <button id="navToc" class="spring rounded-full text-[#6B6E72] px-4 py-1.5">TOC Editor</button>
         <button id="navTelemetry" class="spring rounded-full text-[#6B6E72] px-4 py-1.5">Telemetry &amp; Metrics</button>
       </nav>
@@ -79,6 +80,9 @@ HTML_PAGE = """<!DOCTYPE html>
               <span>&gt;=48h break detected</span>
               <span id="cardChunkTotal">0 chunks</span>
             </div>
+            <button id="cardOpenReaderBtn" class="spring mt-4 w-full rounded-full bg-[#30343B] text-white py-2 text-xs font-bold flex items-center justify-center gap-1.5">
+              <iconify-icon icon="lucide:book-open-check"></iconify-icon> Read &amp; Resume Here
+            </button>
           </section>
 
           <!-- Session Telemetry -->
@@ -266,6 +270,87 @@ HTML_PAGE = """<!DOCTYPE html>
       </div>
     </main>
 
+    <!-- View 1B: Book Reader & Bookmark Resume -->
+    <section id="viewRead" class="max-w-[1400px] mx-auto p-6 lg:p-8 hidden">
+      <div class="rounded-[30px] bg-[#FEF9F3] p-5 soft-shadow mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p class="text-[11px] font-bold uppercase tracking-[.16em] text-[#A69A8A]">Reading &amp; Resume</p>
+          <h2 id="readerBookTitle" class="archivo text-xl font-bold mt-1">Loading book...</h2>
+          <p id="resumeStatusBadge" class="text-xs text-[#398254] font-semibold mt-1">Resuming from saved position: Ch. 1 · Page 1 (10%)</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <div class="flex items-center gap-1 bg-white p-1 rounded-full border border-[#E5E1DB]">
+            <button id="modePdfBtn" class="spring rounded-full px-3.5 py-1.5 font-semibold hidden">PDF Viewer</button>
+            <button id="modeTextBtn" class="spring rounded-full bg-[#30343B] text-white px-3.5 py-1.5 font-semibold">Clean Reader</button>
+          </div>
+          <button id="jumpSavedBtn" class="spring rounded-full bg-[#E57D5B] text-white px-4 py-2 font-bold flex items-center gap-1.5">
+            <iconify-icon icon="lucide:bookmark"></iconify-icon> Jump to Where I Stopped
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-12 gap-6">
+        <!-- Left Reader Pane -->
+        <div class="col-span-12 lg:col-span-8">
+          <!-- PDF Native Viewer Pane -->
+          <div id="pdfReaderPane" class="rounded-[30px] bg-white p-5 soft-shadow hidden">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-[#EEEAE4]">
+              <div class="flex items-center gap-2 text-xs">
+                <span class="font-bold text-[#30343B]">I stopped on PDF Page</span>
+                <button id="prevPdfPageBtn" class="spring rounded-full bg-[#F3EEE7] px-2.5 py-1 font-bold">-</button>
+                <input id="pdfPageInput" type="number" min="1" value="1" class="w-16 text-center rounded-full border border-[#E5E1DB] py-1 font-bold text-xs">
+                <span id="pdfTotalPagesLabel" class="text-[#8F918F]">/ 1</span>
+                <button id="nextPdfPageBtn" class="spring rounded-full bg-[#F3EEE7] px-2.5 py-1 font-bold">+</button>
+              </div>
+              <button id="savePdfPageBtn" class="spring rounded-full bg-[#30343B] text-white px-4 py-2 text-xs font-bold flex items-center gap-1.5">
+                <iconify-icon icon="lucide:bookmark-check"></iconify-icon> Save Stopping Page &amp; Lock %
+              </button>
+            </div>
+            <iframe id="pdfFrame" title="Uploaded PDF Reader" class="w-full h-[680px] rounded-2xl border border-[#E9E5DF] bg-[#F8F7F5]"></iframe>
+          </div>
+
+          <!-- Clean Scrollable Reader Pane (EPUB / PDF Extracted Text / MD) -->
+          <div id="cleanReaderPane" class="rounded-[30px] bg-white p-6 lg:p-8 soft-shadow">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-5 pb-3 border-b border-[#EEEAE4]">
+              <span class="text-xs text-[#77756E]">Click <strong>Stop Here</strong> on any paragraph where you pause — your next session resumes right there.</span>
+              <span class="rounded-full bg-[#E7F5EB] text-[#398254] px-3 py-1 text-[11px] font-bold">Auto-restored on return</span>
+            </div>
+            <div id="readerContent" class="space-y-4 max-h-[680px] overflow-y-auto pr-2"></div>
+          </div>
+        </div>
+
+        <!-- Right Sidecar Ask Drawer inside Reader -->
+        <aside class="col-span-12 lg:col-span-4">
+          <div class="lg:sticky lg:top-[96px] rounded-[30px] bg-[#30343B] text-white p-6 soft-shadow">
+            <div class="flex items-center justify-between">
+              <span class="text-xs uppercase tracking-[.16em] text-[#B8C0C8] font-bold">Ask up to Saved Spot</span>
+              <span id="readerLockPct" class="text-[#FFAB88] text-sm font-bold">32%</span>
+            </div>
+            <p class="text-[11px] text-[#B8C0C8] mt-1">Queries see ONLY text up to where you stopped reading.</p>
+
+            <button id="readCatchupBtn" class="spring mt-4 w-full rounded-full bg-[#E57D5B] text-white py-2.5 text-xs font-bold flex items-center justify-center gap-2">
+              <iconify-icon icon="lucide:sparkles"></iconify-icon> Resume Recap (&lt;= 60 words)
+            </button>
+
+            <div class="mt-3 flex items-center gap-2 rounded-2xl bg-[#41464E] px-3 py-2">
+              <input id="readQueryInput" type="text" placeholder="Ask about anything before this point..." class="w-full bg-transparent text-xs text-white placeholder-[#9CA3AF] outline-none">
+              <button id="readAskBtn" class="spring rounded-full bg-white text-[#30343B] w-8 h-8 flex items-center justify-center shrink-0">
+                <iconify-icon icon="lucide:arrow-up"></iconify-icon>
+              </button>
+            </div>
+
+            <div id="readAnswerBox" class="mt-4 rounded-2xl bg-[#25292F] p-4 text-xs text-[#E2E8F0] leading-5 whitespace-pre-line">
+              Stop on any page or paragraph, then click Resume Recap or ask a question without spoilers.
+            </div>
+            <div id="readBoundaryBadge" class="mt-3 flex items-center gap-2 rounded-full bg-[#3C604A] px-3 py-2 text-[10px] text-[#B9F0C8] font-bold">
+              <iconify-icon icon="lucide:shield-check"></iconify-icon>
+              <span>Zero-spoiler boundary locked</span>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
     <!-- View 2: TOC Editor -->
     <section id="viewToc" class="max-w-[960px] mx-auto p-6 lg:p-8 hidden">
       <div class="rounded-[30px] bg-white p-6 lg:p-8 soft-shadow">
@@ -322,9 +407,9 @@ async function api(url, opts = {}) {
 }
 
 function switchView(viewId) {
-  ["viewWorkspace", "viewToc", "viewTelemetry"].forEach(id => document.getElementById(id).classList.add("hidden"));
+  ["viewWorkspace", "viewRead", "viewToc", "viewTelemetry"].forEach(id => document.getElementById(id).classList.add("hidden"));
   document.getElementById(viewId).classList.remove("hidden");
-  const navMap = { viewWorkspace: "navWorkspace", viewToc: "navToc", viewTelemetry: "navTelemetry" };
+  const navMap = { viewWorkspace: "navWorkspace", viewRead: "navRead", viewToc: "navToc", viewTelemetry: "navTelemetry" };
   Object.entries(navMap).forEach(([v, btnId]) => {
     const el = document.getElementById(btnId);
     if (v === viewId) {
@@ -333,6 +418,7 @@ function switchView(viewId) {
       el.className = "spring rounded-full text-[#6B6E72] px-4 py-1.5";
     }
   });
+  if (viewId === "viewRead") loadReaderView(true);
 }
 
 async function loadBooks(selectId = null) {
@@ -347,7 +433,9 @@ async function loadBooks(selectId = null) {
     sel.appendChild(opt);
   });
   if (books.length) {
-    activeBookId = selectId || (books.some(b => b.id === activeBookId) ? activeBookId : books[0].id);
+    const savedId = Number(localStorage.getItem("activeBookId"));
+    activeBookId = selectId || (books.some(b => b.id === activeBookId) ? activeBookId : (books.some(b => b.id === savedId) ? savedId : books[0].id));
+    localStorage.setItem("activeBookId", String(activeBookId));
     sel.value = activeBookId;
     renderActiveBook();
   }
@@ -423,15 +511,136 @@ function renderActiveBook() {
   });
 }
 
-async function setProgress(pct, mode = "slider") {
+async function setProgress(pct, mode = "slider", extra = {}) {
   if (!activeBookId) return;
+  const body = {input_mode: mode, ...extra};
+  if (pct !== null && pct !== undefined) body.current_pct = Number(pct);
   await api(`/api/v1/books/${activeBookId}/progress`, {
     method: "POST",
     headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({current_pct: Number(pct), input_mode: mode})
+    body: JSON.stringify(body)
   });
   await loadBooks(activeBookId);
   await loadTelemetry();
+  if (!document.getElementById("viewRead").classList.contains("hidden")) {
+    await loadReaderView(false);
+  }
+}
+
+let readerMode = "text";
+let savedBookmarkId = null;
+let savedPageNum = 1;
+let readerTotalPages = 0;
+
+function setReaderMode(mode, hasPdf) {
+  readerMode = mode;
+  const pdfBtn = document.getElementById("modePdfBtn");
+  const txtBtn = document.getElementById("modeTextBtn");
+  const pdfPane = document.getElementById("pdfReaderPane");
+  const txtPane = document.getElementById("cleanReaderPane");
+  if (hasPdf) pdfBtn.classList.remove("hidden");
+  else pdfBtn.classList.add("hidden");
+
+  if (mode === "pdf" && hasPdf) {
+    pdfPane.classList.remove("hidden");
+    txtPane.classList.add("hidden");
+    pdfBtn.className = "spring rounded-full bg-[#30343B] text-white px-3.5 py-1.5 font-semibold";
+    txtBtn.className = "spring rounded-full text-[#6B6E72] px-3.5 py-1.5 font-semibold";
+  } else {
+    pdfPane.classList.add("hidden");
+    txtPane.classList.remove("hidden");
+    txtBtn.className = "spring rounded-full bg-[#30343B] text-white px-3.5 py-1.5 font-semibold";
+    if (hasPdf) pdfBtn.className = "spring rounded-full text-[#6B6E72] px-3.5 py-1.5 font-semibold";
+  }
+}
+
+function jumpToSavedPosition() {
+  if (readerMode === "pdf") {
+    const frame = document.getElementById("pdfFrame");
+    frame.src = `/api/v1/books/${activeBookId}/file#page=${savedPageNum}`;
+    return;
+  }
+  if (savedBookmarkId) {
+    const target = document.getElementById(`reader-chunk-${savedBookmarkId}`);
+    if (target) target.scrollIntoView({behavior: "smooth", block: "center"});
+  }
+}
+
+async function loadReaderView(autoJump = false) {
+  if (!activeBookId) return;
+  const data = await api(`/api/v1/books/${activeBookId}/read`);
+  const b = data.book;
+  const prog = data.progress;
+  savedBookmarkId = prog.last_chunk_id;
+  savedPageNum = Number(prog.last_page_num || 1);
+  readerTotalPages = Number(b.total_pages || 0);
+  const pct = Math.round(prog.current_pct || 0);
+
+  document.getElementById("readerBookTitle").textContent = b.title;
+  document.getElementById("readerLockPct").textContent = `${pct}%`;
+  const pageText = readerTotalPages ? ` · Page ${savedPageNum}/${readerTotalPages}` : "";
+  document.getElementById("resumeStatusBadge").textContent = `Resuming from saved position: Ch. ${prog.current_chapter}${pageText} (${pct}%)`;
+
+  const hasPdf = b.format === "pdf" && b.has_file;
+  if (autoJump) {
+    setReaderMode(hasPdf ? "pdf" : "text", hasPdf);
+  } else {
+    setReaderMode(readerMode === "pdf" && hasPdf ? "pdf" : "text", hasPdf);
+  }
+
+  if (hasPdf) {
+    document.getElementById("pdfPageInput").value = savedPageNum;
+    document.getElementById("pdfPageInput").max = Math.max(readerTotalPages, 1);
+    document.getElementById("pdfTotalPagesLabel").textContent = `/ ${Math.max(readerTotalPages, 1)}`;
+    const expectedSrc = `/api/v1/books/${activeBookId}/file#page=${savedPageNum}`;
+    const frame = document.getElementById("pdfFrame");
+    if (autoJump || !frame.src.includes(`/api/v1/books/${activeBookId}/file`)) {
+      frame.src = expectedSrc;
+    }
+  }
+
+  const chMap = {};
+  data.chapters.forEach(c => { chMap[c.chapter_num] = c.title; });
+  const container = document.getElementById("readerContent");
+  let lastCh = null;
+  const parts = [];
+  data.chunks.forEach(c => {
+    if (c.chapter_num !== lastCh) {
+      lastCh = c.chapter_num;
+      parts.push(`<div class="pt-4 pb-1 border-b border-[#EEEAE4]"><span class="text-[11px] font-bold uppercase tracking-wider text-[#E57D5B]">Chapter ${c.chapter_num}</span><h3 class="archivo text-lg font-bold">${chMap[c.chapter_num] || ""}</h3></div>`);
+    }
+    const isSaved = Number(c.id) === Number(savedBookmarkId);
+    const futureNote = Number(c.progress_pct_end) > Number(prog.current_pct)
+      ? `<span class="text-[10px] text-[#A19E98]">Unread beyond lock</span>`
+      : `<span class="text-[10px] text-[#398254] font-semibold">Included in Q&amp;A lock</span>`;
+    const safe = c.text.replace(/</g, "&lt;");
+    const bodyHtml = c.has_code
+      ? `<pre class="code-block mt-2">${safe.replace(/```python\\n?|```/g, "")}</pre>`
+      : `<p class="text-sm leading-6 text-[#30343B]">${safe}</p>`;
+    const pageBadge = c.page_num ? `Page ${c.page_num} · ` : "";
+    parts.push(`
+      <article id="reader-chunk-${c.id}" class="rounded-2xl p-4 transition-all ${isSaved ? "bg-[#FEF9F3] border-2 border-[#E57D5B]" : "bg-[#FAF8F5] border border-[#EEEAE4]"}">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div class="flex items-center gap-2 text-[11px]">
+            <span class="font-bold text-[#88877F]">${pageBadge}${Math.round(c.progress_pct_end)}%</span>
+            ${isSaved ? '<span class="rounded-full bg-[#E57D5B] text-white px-2.5 py-0.5 font-bold">Stopped Here</span>' : futureNote}
+          </div>
+          <button onclick="stopHereChunk(${c.id})" class="spring rounded-full ${isSaved ? "bg-[#30343B] text-white" : "bg-white border border-[#E5E1DB] text-[#30343B]"} px-3 py-1 text-[11px] font-semibold">
+            ${isSaved ? "Saved Spot" : "Stop Here · Lock " + Math.round(c.progress_pct_end) + "%"}
+          </button>
+        </div>
+        ${bodyHtml}
+      </article>
+    `);
+  });
+  container.innerHTML = parts.join("");
+  if (autoJump && readerMode === "text") {
+    setTimeout(jumpToSavedPosition, 60);
+  }
+}
+
+async function stopHereChunk(cid) {
+  await setProgress(null, "reader_stop", {chunk_id: cid});
 }
 
 async function saveToc(chNum) {
@@ -502,10 +711,12 @@ async function runQuery(text) {
   document.getElementById("metaBadge").textContent = `model: ${data.model_used} · latency: ${data.latency_ms}ms`;
   document.getElementById("boundaryProofBadge").innerHTML = `<iconify-icon icon="lucide:check-circle-2"></iconify-icon> max_chunk ${data.max_chunk_pct}% &lt;= ${data.current_pct}%`;
 
-  // Sync Sidecar panel
+  // Sync Sidecar panel + Reader Sidecar
   document.getElementById("sidecarAnswer").textContent = data.answer_text;
   document.getElementById("sidecarLatency").textContent = `${data.latency_ms}ms`;
   document.getElementById("sidecarSafety").textContent = refused ? "Refused · zero leaks" : `Verified <= ${data.current_pct}%`;
+  document.getElementById("readAnswerBox").textContent = data.answer_text;
+  document.getElementById("readBoundaryBadge").innerHTML = `<iconify-icon icon="lucide:shield-check"></iconify-icon> <span>${refused ? "Refused · zero leaks" : "Verified <= " + data.current_pct + "% (max_chunk " + data.max_chunk_pct + "%)"}</span>`;
 
   renderEvidenceLayer(1);
   await loadTelemetry();
@@ -539,18 +750,46 @@ async function uploadSelectedFile(file) {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({filename: file.name, content_base64: btoa(bin)})
     });
-    statusEl.innerHTML = `<span class="text-[#398254]">Indexed "${res.title}" (${res.total_chunks || "existing"} chunks).</span>`;
+    statusEl.innerHTML = `<span class="text-[#398254]">Indexed "${res.title}" (${res.total_chunks || "existing"} chunks). Opening reader...</span>`;
+    localStorage.setItem("activeBookId", String(res.book_id));
     await loadBooks(res.book_id);
     await loadTelemetry();
+    switchView("viewRead");
   } catch (err) {
     statusEl.innerHTML = `<span class="text-[#C24141]">${err.message}</span>`;
   }
 }
 
 document.getElementById("navWorkspace").onclick = () => switchView("viewWorkspace");
+document.getElementById("navRead").onclick = () => switchView("viewRead");
+document.getElementById("cardOpenReaderBtn").onclick = () => switchView("viewRead");
 document.getElementById("navToc").onclick = () => switchView("viewToc");
 document.getElementById("navTelemetry").onclick = () => switchView("viewTelemetry");
-document.getElementById("bookSelect").onchange = e => { activeBookId = Number(e.target.value); renderActiveBook(); };
+document.getElementById("bookSelect").onchange = e => {
+  activeBookId = Number(e.target.value);
+  localStorage.setItem("activeBookId", String(activeBookId));
+  renderActiveBook();
+  if (!document.getElementById("viewRead").classList.contains("hidden")) loadReaderView(true);
+};
+document.getElementById("modePdfBtn").onclick = () => { setReaderMode("pdf", true); jumpToSavedPosition(); };
+document.getElementById("modeTextBtn").onclick = () => { setReaderMode("text", readerTotalPages > 0); jumpToSavedPosition(); };
+document.getElementById("jumpSavedBtn").onclick = () => jumpToSavedPosition();
+document.getElementById("prevPdfPageBtn").onclick = () => {
+  const inp = document.getElementById("pdfPageInput");
+  inp.value = Math.max(1, Number(inp.value) - 1);
+};
+document.getElementById("nextPdfPageBtn").onclick = () => {
+  const inp = document.getElementById("pdfPageInput");
+  inp.value = Math.min(Math.max(readerTotalPages, 1), Number(inp.value) + 1);
+};
+document.getElementById("savePdfPageBtn").onclick = async () => {
+  const page = Number(document.getElementById("pdfPageInput").value || 1);
+  await setProgress(null, "pdf_page", {page_num: page});
+  document.getElementById("pdfFrame").src = `/api/v1/books/${activeBookId}/file#page=${page}`;
+};
+document.getElementById("readCatchupBtn").onclick = () => runQuery("Catch me up before I continue reading");
+document.getElementById("readAskBtn").onclick = () => runQuery(document.getElementById("readQueryInput").value);
+document.getElementById("readQueryInput").addEventListener("keydown", e => { if (e.key === "Enter") runQuery(e.target.value); });
 document.getElementById("pctSlider").oninput = e => { document.getElementById("pctValue").textContent = `${e.target.value}%`; };
 document.getElementById("pctSlider").onchange = e => setProgress(e.target.value, "slider");
 document.getElementById("sidecarSlider").oninput = e => { document.getElementById("sidecarPct").textContent = `${e.target.value}%`; };

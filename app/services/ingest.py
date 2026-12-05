@@ -193,8 +193,8 @@ def _parse_epub_bytes(raw_bytes: bytes, fallback_title: str) -> tuple[str, str, 
         return title, author, chapters
 
 
-def _parse_pdf_bytes(raw_bytes: bytes, fallback_title: str) -> tuple[str, str, list[dict[str, Any]]]:
-    """Extract searchable PDF pages and reject scanned image-only PDFs."""
+def _parse_pdf_bytes(raw_bytes: bytes, fallback_title: str) -> tuple[str, str, list[dict[str, Any]], int]:
+    """Extract searchable PDF pages with per-chunk page numbers and reject scanned PDFs."""
     try:
         reader = PdfReader(io.BytesIO(raw_bytes))
     except Exception as exc:
@@ -207,30 +207,41 @@ def _parse_pdf_bytes(raw_bytes: bytes, fallback_title: str) -> tuple[str, str, l
     for page in reader.pages:
         page_texts.append((page.extract_text() or "").strip())
 
+    total_pages = len(page_texts)
     total_chars = sum(len(p) for p in page_texts)
-    avg_chars = total_chars / max(len(page_texts), 1)
+    avg_chars = total_chars / max(total_pages, 1)
     if avg_chars < 50:
         raise IngestionError(
             "Scanned or image-only PDF detected (<50 extractable chars/page). Run OCR first or upload DRM-free EPUB."
         )
 
     chapters: list[dict[str, Any]] = []
-    batch_size = max(1, min(10, len(page_texts)))
-    for start in range(0, len(page_texts), batch_size):
-        slice_text = "\n\n".join(t for t in page_texts[start : start + batch_size] if t)
-        if not slice_text.strip():
-            continue
-        ch_num = len(chapters) + 1
-        paras = [(p.strip(), "def " in p or "{" in p) for p in re.split(r"\n{2,}", slice_text) if len(p.strip()) >= 25]
-        chunks = _chunk_segments(paras or [(slice_text.strip(), False)])
-        chapters.append(
-            {
-                "chapter_num": ch_num,
-                "title": f"Section {ch_num} (pp. {start + 1}–{min(start + batch_size, len(page_texts))})",
-                "chunks": chunks,
-            }
-        )
-    return fallback_title, "PDF Author", chapters
+    pages_per_section = 1 if total_pages <= 5 else 5
+    for start in range(0, total_pages, pages_per_section):
+        end = min(start + pages_per_section, total_pages)
+        section_chunks: list[tuple[str, bool, int]] = []
+        for p_idx in range(start, end):
+            txt = page_texts[p_idx]
+            if not txt:
+                continue
+            paras = [
+                (p.strip(), "def " in p or "{" in p)
+                for p in re.split(r"\n{2,}", txt)
+                if len(p.strip()) >= 25
+            ]
+            for c_text, has_code in _chunk_segments(paras or [(txt, False)]):
+                section_chunks.append((c_text, has_code, p_idx + 1))
+        if section_chunks:
+            ch_num = len(chapters) + 1
+            page_label = f"p. {start + 1}" if start + 1 == end else f"pp. {start + 1}–{end}"
+            chapters.append(
+                {
+                    "chapter_num": ch_num,
+                    "title": f"Section {ch_num} ({page_label})",
+                    "chunks": section_chunks,
+                }
+            )
+    return fallback_title, "PDF Author", chapters, total_pages
 
 
 def _parse_text_bytes(raw_bytes: bytes, fallback_title: str) -> tuple[str, str, list[dict[str, Any]]]:
@@ -239,7 +250,7 @@ def _parse_text_bytes(raw_bytes: bytes, fallback_title: str) -> tuple[str, str, 
     if len(content) < 40:
         raise IngestionError("Uploaded text/Markdown file is empty or too short (<40 chars).")
 
-    sections = re.split(r"(?m)^(?=#{1,2}\s+.+)$", content)
+    sections = re.split(r"(?m)(?=^#{1,2}\s+)", content)
     chapters: list[dict[str, Any]] = []
     for sec in sections:
         sec = sec.strip()
@@ -270,10 +281,11 @@ def ingest_uploaded_book(conn: sqlite3.Connection, filename: str, raw_bytes: byt
         raise IngestionError(f"Unsupported format ({ext}). Upload .epub, .pdf, .md, or .txt.")
 
     stem = Path(filename).stem.replace("_", " ").strip() or "Untitled Book"
+    total_pages = 0
     if ext == ".epub":
         title, author, chapters = _parse_epub_bytes(raw_bytes, stem)
     elif ext == ".pdf":
-        title, author, chapters = _parse_pdf_bytes(raw_bytes, stem)
+        title, author, chapters, total_pages = _parse_pdf_bytes(raw_bytes, stem)
     else:
         title, author, chapters = _parse_text_bytes(raw_bytes, stem)
 
@@ -282,37 +294,60 @@ def ingest_uploaded_book(conn: sqlite3.Connection, filename: str, raw_bytes: byt
     if existing:
         return {"book_id": int(existing["id"]), "title": existing["title"], "duplicate": True}
 
-    total_chars = sum(len(text) for ch in chapters for text, _ in ch["chunks"]) or 1
+    def _unpack(item: tuple[Any, ...]) -> tuple[str, bool, int | None]:
+        return (item[0], bool(item[1]), int(item[2]) if len(item) > 2 else None)
+
+    total_chars = sum(len(_unpack(c)[0]) for ch in chapters for c in ch["chunks"]) or 1
     total_chunks = sum(len(ch["chunks"]) for ch in chapters)
-    code_chunks = sum(1 for ch in chapters for _, has_code in ch["chunks"] if has_code)
+    code_chunks = sum(1 for ch in chapters for c in ch["chunks"] if _unpack(c)[1])
     now = utc_now_iso()
 
+    # Persist original DRM-free file next to DB for native PDF reading / resumption.
+    db_file = conn.execute("PRAGMA database_list").fetchone()["file"]
+    saved_file_path: str | None = None
+    if db_file:
+        uploads_dir = Path(db_file).parent / "uploads"
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        target_file = uploads_dir / f"{book_hash}{ext}"
+        target_file.write_bytes(raw_bytes)
+        saved_file_path = str(target_file)
+
     cur = conn.execute(
-        "INSERT INTO books (title, author, format, book_hash, total_chunks, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (title, author, ext.lstrip("."), book_hash, total_chunks, now),
+        """
+        INSERT INTO books (title, author, format, book_hash, total_chunks, total_pages, file_path, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (title, author, ext.lstrip("."), book_hash, total_chunks, total_pages, saved_file_path, now),
     )
     book_id = int(cur.lastrowid)
 
     running_chars = 0
+    first_chunk_id: int | None = None
+    first_chunk_end = 10.0
     for ch in chapters:
         ch_num = ch["chapter_num"]
         ch_start = round((running_chars / total_chars) * 100.0, 2)
-        first_chunk = ch["chunks"][0][0].replace("```", "").strip().split(".")[0]
+        first_chunk = _unpack(ch["chunks"][0])[0].replace("```", "").strip().split(".")[0]
         summary = f"Ch. {ch_num} ({ch['title']}): {first_chunk[:180]}."
         ch_end = ch_start
-        for idx, (text, has_code) in enumerate(ch["chunks"]):
+        for idx, item in enumerate(ch["chunks"]):
+            text, has_code, page_num = _unpack(item)
             c_start = round((running_chars / total_chars) * 100.0, 2)
             running_chars += len(text)
             c_end = round((running_chars / total_chars) * 100.0, 2)
             ch_end = c_end
             c_cur = conn.execute(
                 """
-                INSERT INTO chunks (book_id, chapter_num, seq_idx, progress_pct_start, progress_pct_end, text, has_code)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO chunks (book_id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (book_id, ch_num, idx, c_start, c_end, text, 1 if has_code else 0),
+                (book_id, ch_num, idx, page_num, c_start, c_end, text, 1 if has_code else 0),
             )
-            conn.execute("INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)", (int(c_cur.lastrowid), text))
+            cid = int(c_cur.lastrowid)
+            if first_chunk_id is None:
+                first_chunk_id = cid
+                first_chunk_end = round(max(1.0, c_end), 1)
+            conn.execute("INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)", (cid, text))
         conn.execute(
             """
             INSERT INTO chapters (book_id, chapter_num, title, progress_pct_start, progress_pct_end, static_summary)
@@ -323,10 +358,10 @@ def ingest_uploaded_book(conn: sqlite3.Connection, filename: str, raw_bytes: byt
 
     conn.execute(
         """
-        INSERT INTO progress_state (book_id, current_chapter, current_pct, last_session_at, updated_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO progress_state (book_id, current_chapter, current_pct, last_chunk_id, last_page_num, last_session_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
-        (book_id, 1, round(float(chapters[0]["chunks"][0][0] and 10.0), 1), now, now),
+        (book_id, 1, first_chunk_end, first_chunk_id, 1, now, now),
     )
     ingest_ms = int((time.monotonic() - t0) * 1000)
     log_event(
@@ -337,9 +372,18 @@ def ingest_uploaded_book(conn: sqlite3.Connection, filename: str, raw_bytes: byt
             "file_type": ext.lstrip("."),
             "ingest_ms": ingest_ms,
             "chunk_count": total_chunks,
+            "total_pages": total_pages,
             "code_block_pct": round((code_chunks / max(total_chunks, 1)) * 100.0, 1),
             "drm_blocked": False,
         },
     )
     conn.commit()
-    return {"book_id": book_id, "title": title, "chapters": len(chapters), "total_chunks": total_chunks, "duplicate": False}
+    return {
+        "book_id": book_id,
+        "title": title,
+        "format": ext.lstrip("."),
+        "chapters": len(chapters),
+        "total_chunks": total_chunks,
+        "total_pages": total_pages,
+        "duplicate": False,
+    }

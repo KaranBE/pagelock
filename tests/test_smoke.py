@@ -162,10 +162,72 @@ class KindleCompanionSmokeTests(unittest.TestCase):
             "Layer 2",
             "Layer 3",
             "Kindle sidecar (380px)",
+            "Read &amp; Resume",
+            "pdfReaderPane",
             "/api/v1/books",
             "/api/v1/telemetry",
         ):
             self.assertIn(marker, HTML_PAGE)
+
+    def test_upload_read_stop_resume_and_query_boundary(self) -> None:
+        md_book = (
+            "# Chapter 1 WAL Durability\n"
+            "Write-ahead logging persists sequential records to disk before updating B-tree indexes.\n\n"
+            "# Chapter 2 Raft Quorum\n"
+            "Raft elects leaders using randomized election timeouts and term numbers across followers.\n"
+        ).encode("utf-8")
+        s_up, up = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/books",
+            {"filename": "notes_book.md", "content_base64": base64.b64encode(md_book).decode()},
+        )
+        self.assertEqual(s_up, 201)
+        bid = up["book_id"]
+
+        # Read chunks + verify stored file exists
+        s_read, reader = handle_api(self.conn, "GET", f"/api/v1/books/{bid}/read")
+        self.assertEqual(s_read, 200)
+        self.assertTrue(reader["book"]["has_file"])
+        self.assertEqual(len(reader["chunks"]), 2)
+        ch1_chunk_id = reader["chunks"][0]["id"]
+        ch2_chunk_id = reader["chunks"][1]["id"]
+
+        # Stop reading at Ch. 1 chunk -> simulate returning later -> confirm saved spot & future query blocked
+        s_stop, prog = handle_api(
+            self.conn,
+            "POST",
+            f"/api/v1/books/{bid}/progress",
+            {"chunk_id": ch1_chunk_id, "input_mode": "reader_stop"},
+        )
+        self.assertEqual(s_stop, 200)
+        self.assertEqual(prog["last_chunk_id"], ch1_chunk_id)
+
+        _, resumed = handle_api(self.conn, "GET", f"/api/v1/books/{bid}/read")
+        self.assertEqual(resumed["progress"]["last_chunk_id"], ch1_chunk_id)
+
+        _, blocked_q = handle_api(
+            self.conn,
+            "POST",
+            f"/api/v1/books/{bid}/query",
+            {"query": "How does Raft elect leaders?"},
+        )
+        self.assertTrue(blocked_q["insufficient_within_boundary"])
+
+        # Advance stopping point to Ch. 2 -> Raft unlocks cleanly
+        handle_api(self.conn, "POST", f"/api/v1/books/{bid}/progress", {"chunk_id": ch2_chunk_id, "input_mode": "reader_stop"})
+        _, open_q = handle_api(
+            self.conn,
+            "POST",
+            f"/api/v1/books/{bid}/query",
+            {"query": "How does Raft elect leaders?"},
+        )
+        self.assertFalse(open_q["insufficient_within_boundary"])
+        self.assertIn("[Ch. 2]", open_q["answer_text"])
+
+        # Delete removes DB row and stored upload file
+        s_del, _ = handle_api(self.conn, "DELETE", f"/api/v1/books/{bid}")
+        self.assertEqual(s_del, 200)
 
 
 if __name__ == "__main__":

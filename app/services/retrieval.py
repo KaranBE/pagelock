@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 from app.db import utc_now_iso
@@ -163,49 +164,141 @@ def _build_retrieval_result(
     }
 
 
-def update_progress(conn: sqlite3.Connection, book_id: int, current_pct: float, input_mode: str = "slider") -> dict[str, Any]:
-    """Persist locked reading boundary and log telemetry with delta hours."""
-    pct = max(0.0, min(100.0, round(float(current_pct), 1)))
+def update_progress(
+    conn: sqlite3.Connection,
+    book_id: int,
+    current_pct: float | None = None,
+    input_mode: str = "slider",
+    page_num: int | None = None,
+    chunk_id: int | None = None,
+) -> dict[str, Any]:
+    """Persist locked reading boundary + exact page/chunk bookmark for instant resume."""
+    book = conn.execute("SELECT book_hash, total_pages FROM books WHERE id = ?", (book_id,)).fetchone()
     prev = conn.execute(
-        "SELECT current_pct, current_chapter, last_session_at FROM progress_state WHERE book_id = ?",
+        "SELECT current_pct, current_chapter, last_chunk_id, last_page_num FROM progress_state WHERE book_id = ?",
         (book_id,),
     ).fetchone()
     prev_pct = float(prev["current_pct"]) if prev else 0.0
+    total_pages = int(book["total_pages"] or 0)
 
-    ch_row = conn.execute(
-        """
-        SELECT chapter_num, title FROM chapters
-        WHERE book_id = ? AND progress_pct_start <= ?
-        ORDER BY chapter_num DESC LIMIT 1
-        """,
-        (book_id, pct),
-    ).fetchone()
-    ch_num = int(ch_row["chapter_num"]) if ch_row else 1
+    resolved_chunk_id: int | None = prev["last_chunk_id"] if prev else None
+    resolved_page: int = int(prev["last_page_num"] or 1) if prev else 1
+
+    if chunk_id is not None:
+        c_row = conn.execute(
+            "SELECT id, chapter_num, page_num, progress_pct_end FROM chunks WHERE id = ? AND book_id = ?",
+            (int(chunk_id), book_id),
+        ).fetchone()
+        if not c_row:
+            raise ValueError(f"Chunk {chunk_id} not found for book {book_id}.")
+        pct = round(float(c_row["progress_pct_end"]), 1)
+        ch_num = int(c_row["chapter_num"])
+        resolved_chunk_id = int(c_row["id"])
+        resolved_page = int(c_row["page_num"] or resolved_page)
+    elif page_num is not None:
+        max_p = max(total_pages, 1)
+        resolved_page = max(1, min(max_p, int(page_num)))
+        p_chunk = conn.execute(
+            "SELECT id, chapter_num, progress_pct_end FROM chunks WHERE book_id = ? AND page_num <= ? ORDER BY page_num DESC, seq_idx DESC LIMIT 1",
+            (book_id, resolved_page),
+        ).fetchone()
+        if p_chunk:
+            pct = round(float(p_chunk["progress_pct_end"]), 1)
+            ch_num = int(p_chunk["chapter_num"])
+            resolved_chunk_id = int(p_chunk["id"])
+        else:
+            pct = round((resolved_page / max_p) * 100.0, 1)
+            ch_row = conn.execute(
+                "SELECT chapter_num FROM chapters WHERE book_id = ? AND progress_pct_start <= ? ORDER BY chapter_num DESC LIMIT 1",
+                (book_id, pct),
+            ).fetchone()
+            ch_num = int(ch_row["chapter_num"]) if ch_row else 1
+    else:
+        pct = max(0.0, min(100.0, round(float(current_pct or 0.0), 1)))
+        ch_row = conn.execute(
+            "SELECT chapter_num FROM chapters WHERE book_id = ? AND progress_pct_start <= ? ORDER BY chapter_num DESC LIMIT 1",
+            (book_id, pct),
+        ).fetchone()
+        ch_num = int(ch_row["chapter_num"]) if ch_row else 1
+        c_row = conn.execute(
+            "SELECT id, page_num FROM chunks WHERE book_id = ? AND progress_pct_end <= ? ORDER BY progress_pct_end DESC LIMIT 1",
+            (book_id, pct),
+        ).fetchone()
+        if c_row:
+            resolved_chunk_id = int(c_row["id"])
+            resolved_page = int(c_row["page_num"] or (max(1, round((pct / 100.0) * total_pages)) if total_pages else 1))
+        elif total_pages:
+            resolved_page = max(1, round((pct / 100.0) * total_pages))
+
     now = utc_now_iso()
-
     conn.execute(
         """
         UPDATE progress_state
-        SET current_chapter = ?, current_pct = ?, updated_at = ?
+        SET current_chapter = ?, current_pct = ?, last_chunk_id = ?, last_page_num = ?, updated_at = ?
         WHERE book_id = ?
         """,
-        (ch_num, pct, now, book_id),
+        (ch_num, pct, resolved_chunk_id, resolved_page, now, book_id),
     )
-    book_hash = conn.execute("SELECT book_hash FROM books WHERE id = ?", (book_id,)).fetchone()["book_hash"]
     log_event(
         conn,
         "progress_locked",
         {
-            "book_hash": book_hash,
+            "book_hash": book["book_hash"],
             "prev_pct": prev_pct,
             "new_pct": pct,
             "chapter_num": ch_num,
+            "last_chunk_id": resolved_chunk_id,
+            "last_page_num": resolved_page,
             "input_mode": input_mode,
             "hrs_since_last": 60,
         },
     )
     conn.commit()
-    return {"book_id": book_id, "current_chapter": ch_num, "current_pct": pct}
+    return {
+        "book_id": book_id,
+        "current_chapter": ch_num,
+        "current_pct": pct,
+        "last_chunk_id": resolved_chunk_id,
+        "last_page_num": resolved_page,
+    }
+
+
+def get_book_reader_payload(conn: sqlite3.Connection, book_id: int) -> dict[str, Any]:
+    """Return ordered chapters, chunks, and saved stopping bookmark so reader resumes cleanly."""
+    book = conn.execute(
+        "SELECT id, title, author, format, total_chunks, total_pages, file_path FROM books WHERE id = ?",
+        (book_id,),
+    ).fetchone()
+    if not book:
+        raise ValueError(f"Book {book_id} not found.")
+    prog = conn.execute("SELECT * FROM progress_state WHERE book_id = ?", (book_id,)).fetchone()
+    chapters = conn.execute(
+        "SELECT chapter_num, title, progress_pct_start, progress_pct_end FROM chapters WHERE book_id = ? ORDER BY chapter_num ASC",
+        (book_id,),
+    ).fetchall()
+    chunks = conn.execute(
+        """
+        SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
+        FROM chunks
+        WHERE book_id = ?
+        ORDER BY chapter_num ASC, seq_idx ASC
+        """,
+        (book_id,),
+    ).fetchall()
+    return {
+        "book": {
+            "id": int(book["id"]),
+            "title": book["title"],
+            "author": book["author"],
+            "format": book["format"],
+            "total_chunks": int(book["total_chunks"]),
+            "total_pages": int(book["total_pages"] or 0),
+            "has_file": bool(book["file_path"] and Path(book["file_path"]).exists()),
+        },
+        "progress": dict(prog) if prog else {"current_chapter": 1, "current_pct": 0.0, "last_chunk_id": None, "last_page_num": 1},
+        "chapters": [dict(c) for c in chapters],
+        "chunks": [dict(c) for c in chunks],
+    }
 
 
 def update_toc_boundary(conn: sqlite3.Connection, book_id: int, chapter_num: int, new_pct_end: float) -> dict[str, Any]:

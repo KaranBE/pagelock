@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS books (
     format TEXT NOT NULL,
     book_hash TEXT NOT NULL UNIQUE,
     total_chunks INTEGER NOT NULL DEFAULT 0,
+    total_pages INTEGER NOT NULL DEFAULT 0,
+    file_path TEXT,
     created_at TEXT NOT NULL
 );
 
@@ -39,6 +41,7 @@ CREATE TABLE IF NOT EXISTS chunks (
     book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
     chapter_num INTEGER NOT NULL,
     seq_idx INTEGER NOT NULL,
+    page_num INTEGER,
     progress_pct_start REAL NOT NULL,
     progress_pct_end REAL NOT NULL,
     text TEXT NOT NULL,
@@ -55,6 +58,8 @@ CREATE TABLE IF NOT EXISTS progress_state (
     book_id INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
     current_chapter INTEGER NOT NULL DEFAULT 1,
     current_pct REAL NOT NULL DEFAULT 0.0,
+    last_chunk_id INTEGER,
+    last_page_num INTEGER NOT NULL DEFAULT 1,
     last_session_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -242,12 +247,28 @@ def get_connection(db_path: Path | str | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_columns(conn: sqlite3.Connection) -> None:
+    """Idempotently add new reader-resume columns to existing databases."""
+    migrations = [
+        ("books", "total_pages", "INTEGER NOT NULL DEFAULT 0"),
+        ("books", "file_path", "TEXT"),
+        ("chunks", "page_num", "INTEGER"),
+        ("progress_state", "last_chunk_id", "INTEGER"),
+        ("progress_state", "last_page_num", "INTEGER NOT NULL DEFAULT 1"),
+    ]
+    for table, col, ddl in migrations:
+        existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if col not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
 def init_db(db_path: Path | str | None = None, seed: bool = True) -> Path:
     """Initialize schema and optionally insert the sample 9-chapter DRM-free book."""
     target = Path(db_path) if db_path else Path(os.environ.get("COMPANION_DB_PATH", DEFAULT_DB_PATH))
     conn = get_connection(target)
     try:
         conn.executescript(SCHEMA_SQL)
+        _ensure_columns(conn)
         if seed:
             seed_sample_book(conn)
         conn.commit()
@@ -303,11 +324,16 @@ def seed_sample_book(conn: sqlite3.Connection) -> int:
                 (int(c_cur.lastrowid), text),
             )
 
+    bookmark = conn.execute(
+        "SELECT id FROM chunks WHERE book_id = ? AND progress_pct_end <= 32.0 ORDER BY progress_pct_end DESC LIMIT 1",
+        (book_id,),
+    ).fetchone()
+    last_cid = int(bookmark["id"]) if bookmark else None
     conn.execute(
         """
-        INSERT INTO progress_state (book_id, current_chapter, current_pct, last_session_at, updated_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO progress_state (book_id, current_chapter, current_pct, last_chunk_id, last_page_num, last_session_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
-        (book_id, 4, 32.0, stale_session, now),
+        (book_id, 4, 32.0, last_cid, 1, stale_session, now),
     )
     return book_id

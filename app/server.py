@@ -14,7 +14,12 @@ from typing import Any
 from app.db import get_connection, init_db, utc_now_iso
 from app.services.ingest import IngestionError, ingest_uploaded_book
 from app.services.llm import synthesize_answer
-from app.services.retrieval import get_bounded_chunks, update_progress, update_toc_boundary
+from app.services.retrieval import (
+    get_book_reader_payload,
+    get_bounded_chunks,
+    update_progress,
+    update_toc_boundary,
+)
 from app.services.telemetry import list_events, log_event
 from app.ui import HTML_PAGE
 
@@ -62,24 +67,42 @@ def handle_api(
     m = re.fullmatch(r"/api/v1/books/(\d+)", path)
     if method == "DELETE" and m:
         book_id = int(m.group(1))
-        cur = conn.execute("DELETE FROM books WHERE id = ?", (book_id,))
-        conn.commit()
-        if cur.rowcount == 0:
+        row = conn.execute("SELECT file_path FROM books WHERE id = ?", (book_id,)).fetchone()
+        if not row:
             return 404, {"error": f"Book {book_id} not found."}
+        if row["file_path"]:
+            p = Path(row["file_path"])
+            if p.exists():
+                p.unlink()
+        conn.execute("DELETE FROM books WHERE id = ?", (book_id,))
+        conn.commit()
         return 200, {"deleted": book_id}
+
+    m = re.fullmatch(r"/api/v1/books/(\d+)/read", path)
+    if method == "GET" and m:
+        book_id = int(m.group(1))
+        try:
+            return 200, get_book_reader_payload(conn, book_id)
+        except ValueError as exc:
+            return 404, {"error": str(exc)}
 
     m = re.fullmatch(r"/api/v1/books/(\d+)/progress", path)
     if method == "POST" and m:
         book_id = int(m.group(1))
         if not conn.execute("SELECT id FROM books WHERE id = ?", (book_id,)).fetchone():
             return 404, {"error": f"Book {book_id} not found."}
-        res = update_progress(
-            conn,
-            book_id,
-            float(payload.get("current_pct", 0.0)),
-            str(payload.get("input_mode", "slider")),
-        )
-        return 200, res
+        try:
+            res = update_progress(
+                conn,
+                book_id,
+                current_pct=payload.get("current_pct"),
+                input_mode=str(payload.get("input_mode", "slider")),
+                page_num=payload.get("page_num"),
+                chunk_id=payload.get("chunk_id"),
+            )
+            return 200, res
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
 
     m = re.fullmatch(r"/api/v1/books/(\d+)/toc", path)
     if method == "PATCH" and m:
@@ -195,10 +218,34 @@ def make_handler(db_path: Path | None = None):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            if self.path == "/":
+            clean_path = self.path.split("?")[0]
+            if clean_path == "/":
                 self._send_html(200, HTML_PAGE)
                 return
+            m_file = re.fullmatch(r"/api/v1/books/(\d+)/file", clean_path)
+            if m_file:
+                self._serve_book_file(int(m_file.group(1)))
+                return
             self._dispatch("GET")
+
+        def _serve_book_file(self, book_id: int) -> None:
+            conn = get_connection(db_path)
+            try:
+                row = conn.execute("SELECT format, file_path FROM books WHERE id = ?", (book_id,)).fetchone()
+            finally:
+                conn.close()
+            if not row or not row["file_path"] or not Path(row["file_path"]).exists():
+                self._send_json(404, {"error": "Original binary file not available for this book."})
+                return
+            raw = Path(row["file_path"]).read_bytes()
+            mime_map = {"pdf": "application/pdf", "epub": "application/epub+zip", "md": "text/markdown", "txt": "text/plain"}
+            ctype = mime_map.get(str(row["format"]).lower(), "application/octet-stream")
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Disposition", "inline")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
 
         def do_POST(self) -> None:
             self._dispatch("POST")
