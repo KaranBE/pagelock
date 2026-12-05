@@ -8,6 +8,7 @@ HTML_PAGE = """<!DOCTYPE html>
   <title>Sidecar — Spoiler-Free Reading Companion</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://code.iconify.design/iconify-icon/1.0.7/iconify-icon.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap');
     :root {
@@ -269,12 +270,19 @@ HTML_PAGE = """<!DOCTYPE html>
                 <input id="pdfPageInput" type="number" min="1" value="1" class="w-16 text-center rounded-full border border-[#E5E1DB] py-1 font-bold text-xs">
                 <span id="pdfTotalPagesLabel" class="text-[#8F918F]">/ 1</span>
                 <button id="nextPdfPageBtn" class="spring rounded-full bg-[#F3EEE7] px-2.5 py-1 font-bold">+</button>
+                <button id="goPdfPageBtn" class="spring rounded-full bg-[#F3EEE7] px-3 py-1 font-semibold text-[#30343B]">Go</button>
               </div>
-              <button id="savePdfPageBtn" class="spring sc-btn-dark py-2">
-                <iconify-icon icon="lucide:bookmark-check"></iconify-icon> Bookmark This Page
-              </button>
+              <div class="flex items-center gap-2">
+                <span id="pdfSavedToast" class="hidden rounded-full bg-[#E7F5EB] text-[#2F7A4A] px-3 py-1 text-[11px] font-bold">Saved!</span>
+                <button id="savePdfPageBtn" class="spring sc-btn-dark py-2">
+                  <iconify-icon icon="lucide:bookmark-check"></iconify-icon> Bookmark This Page
+                </button>
+              </div>
             </div>
-            <iframe id="pdfFrame" title="PDF Reader" class="sc-reader-frame"></iframe>
+            <div id="pdfScrollBox" class="h-[680px] overflow-y-auto rounded-2xl bg-[#EAE6DF] border border-[#DED8CE] p-4 space-y-4">
+              <div id="pdfPagesHost" class="flex flex-col items-center gap-4"></div>
+            </div>
+            <iframe id="pdfFrame" title="PDF Reader" class="sc-reader-frame hidden"></iframe>
           </div>
 
           <div id="cleanReaderPane" class="sc-card soft-shadow">
@@ -333,6 +341,12 @@ let savedPageNum = 1;
 let readerTotalPages = 0;
 let readerChunksCache = [];
 let readerChaptersCache = [];
+let pdfDoc = null;
+let loadedPdfBookId = null;
+let loadedFrameKey = "";
+let pdfRenderObserver = null;
+let pdfTrackerObserver = null;
+let pdfScrollLockUntil = 0;
 
 async function api(url, opts = {}) {
   const res = await fetch(url, opts);
@@ -549,14 +563,173 @@ function setReaderMode(mode, hasPdf) {
   }
 }
 
+function showPdfSavedToast(msg) {
+  const el = document.getElementById("pdfSavedToast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(el._hideTimer);
+  el._hideTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+}
+
+function updatePdfBookmarkHighlight() {
+  document.querySelectorAll(".pdf-page-slot").forEach(slot => {
+    const p = Number(slot.dataset.page);
+    const badge = slot.querySelector(".pdf-slot-badge");
+    const isSaved = p === Number(savedPageNum);
+    slot.style.outline = isSaved ? "3px solid #E57D5B" : "none";
+    if (badge) {
+      badge.textContent = isSaved ? `Page ${p} · Bookmarked` : `Page ${p}`;
+      badge.style.background = isSaved ? "#E57D5B" : "rgba(48,52,59,.78)";
+    }
+  });
+}
+
+async function renderPdfPageSlot(slot) {
+  if (!pdfDoc || slot.dataset.rendered === "1") return;
+  const pageNum = Number(slot.dataset.page);
+  slot.dataset.rendered = "1";
+  try {
+    const page = await pdfDoc.getPage(pageNum);
+    const box = document.getElementById("pdfScrollBox");
+    const targetWidth = Math.max(320, Math.min(820, (box ? box.clientWidth - 40 : 720)));
+    const baseVp = page.getViewport({scale: 1});
+    const scale = targetWidth / baseVp.width;
+    const viewport = page.getViewport({scale});
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(viewport.width * dpr);
+    canvas.height = Math.floor(viewport.height * dpr);
+    canvas.style.width = `${Math.floor(viewport.width)}px`;
+    canvas.style.height = `${Math.floor(viewport.height)}px`;
+    canvas.style.display = "block";
+    canvas.style.borderRadius = "10px";
+
+    slot.style.width = `${Math.floor(viewport.width)}px`;
+    slot.style.height = `${Math.floor(viewport.height)}px`;
+    slot.querySelector(".pdf-loading-label")?.remove();
+    slot.prepend(canvas);
+
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    await page.render({canvasContext: ctx, viewport}).promise;
+  } catch (err) {
+    slot.dataset.rendered = "0";
+  }
+}
+
+async function initPdfViewer(bookId, startPage) {
+  const scrollBox = document.getElementById("pdfScrollBox");
+  const frame = document.getElementById("pdfFrame");
+  const host = document.getElementById("pdfPagesHost");
+
+  if (typeof pdfjsLib === "undefined") {
+    scrollBox.classList.add("hidden");
+    frame.classList.remove("hidden");
+    const key = `${bookId}:${startPage}`;
+    if (loadedFrameKey !== key) loadPdfFrame(startPage);
+    return;
+  }
+
+  scrollBox.classList.remove("hidden");
+  frame.classList.add("hidden");
+
+  if (loadedPdfBookId === bookId && pdfDoc) {
+    updatePdfBookmarkHighlight();
+    return;
+  }
+
+  if (pdfRenderObserver) pdfRenderObserver.disconnect();
+  if (pdfTrackerObserver) pdfTrackerObserver.disconnect();
+  pdfDoc = null;
+  loadedPdfBookId = bookId;
+  host.innerHTML = `<div class="text-xs text-[#6B6E72] py-12 font-semibold">Loading PDF pages...</div>`;
+
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    pdfDoc = await pdfjsLib.getDocument(`/api/v1/books/${bookId}/file`).promise;
+    readerTotalPages = pdfDoc.numPages;
+    document.getElementById("pdfPageInput").max = Math.max(readerTotalPages, 1);
+    document.getElementById("pdfTotalPagesLabel").textContent = `/ ${Math.max(readerTotalPages, 1)}`;
+
+    const firstPage = await pdfDoc.getPage(1);
+    const vp1 = firstPage.getViewport({scale: 1});
+    const estW = Math.max(320, Math.min(820, (scrollBox.clientWidth || 720) - 40));
+    const estH = Math.round(estW * (vp1.height / vp1.width));
+
+    host.innerHTML = "";
+    const frag = document.createDocumentFragment();
+    for (let p = 1; p <= pdfDoc.numPages; p++) {
+      const slot = document.createElement("div");
+      slot.id = `pdf-slot-${p}`;
+      slot.className = "pdf-page-slot relative bg-white rounded-xl shadow-sm flex items-center justify-center";
+      slot.dataset.page = String(p);
+      slot.style.width = `${estW}px`;
+      slot.style.height = `${estH}px`;
+      slot.innerHTML = `<span class="pdf-loading-label text-xs text-[#9B9993]">Page ${p}</span>`
+        + `<span class="pdf-slot-badge absolute top-2 right-2 rounded-full px-2.5 py-0.5 text-[10px] font-bold text-white" style="background:rgba(48,52,59,.78)">Page ${p}</span>`;
+      frag.appendChild(slot);
+    }
+    host.appendChild(frag);
+    updatePdfBookmarkHighlight();
+
+    pdfRenderObserver = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) renderPdfPageSlot(entry.target);
+      });
+    }, {root: scrollBox, rootMargin: "700px 0px"});
+
+    pdfTrackerObserver = new IntersectionObserver(entries => {
+      if (Date.now() < pdfScrollLockUntil) return;
+      let best = null;
+      entries.forEach(entry => {
+        if (entry.isIntersecting && (!best || entry.intersectionRatio > best.intersectionRatio)) {
+          best = entry;
+        }
+      });
+      if (best) {
+        document.getElementById("pdfPageInput").value = best.target.dataset.page;
+      }
+    }, {root: scrollBox, threshold: [0.25, 0.5, 0.75]});
+
+    host.querySelectorAll(".pdf-page-slot").forEach(slot => {
+      pdfRenderObserver.observe(slot);
+      pdfTrackerObserver.observe(slot);
+    });
+    goToPdfPage(startPage, false);
+  } catch (err) {
+    scrollBox.classList.add("hidden");
+    frame.classList.remove("hidden");
+    loadPdfFrame(startPage);
+  }
+}
+
+function goToPdfPage(page, smooth = true) {
+  const maxP = Math.max(readerTotalPages, 1);
+  const clamped = Math.max(1, Math.min(maxP, Number(page) || 1));
+  document.getElementById("pdfPageInput").value = clamped;
+  if (pdfDoc && !document.getElementById("pdfScrollBox").classList.contains("hidden")) {
+    const slot = document.getElementById(`pdf-slot-${clamped}`);
+    if (slot) {
+      pdfScrollLockUntil = Date.now() + 750;
+      slot.scrollIntoView({behavior: smooth ? "smooth" : "auto", block: "start"});
+      renderPdfPageSlot(slot);
+    }
+    return;
+  }
+  loadPdfFrame(clamped);
+}
+
 function loadPdfFrame(page) {
   const frame = document.getElementById("pdfFrame");
+  loadedFrameKey = `${activeBookId}:${page}`;
   frame.src = `/api/v1/books/${activeBookId}/file?v=${Date.now()}#page=${page}`;
 }
 
 function jumpToSavedPosition() {
   if (readerMode === "pdf") {
-    loadPdfFrame(savedPageNum);
+    goToPdfPage(savedPageNum, true);
     return;
   }
   if (savedBookmarkId) {
@@ -629,12 +802,14 @@ async function loadReaderView(autoJump = false) {
   else setReaderMode(readerMode === "pdf" && hasPdf ? "pdf" : "text", hasPdf);
 
   if (hasPdf) {
-    document.getElementById("pdfPageInput").value = savedPageNum;
     document.getElementById("pdfPageInput").max = Math.max(readerTotalPages, 1);
     document.getElementById("pdfTotalPagesLabel").textContent = `/ ${Math.max(readerTotalPages, 1)}`;
-    const frame = document.getElementById("pdfFrame");
-    if (autoJump || !frame.src.includes(`/api/v1/books/${activeBookId}/file`)) {
-      loadPdfFrame(savedPageNum);
+    if (autoJump || loadedPdfBookId !== activeBookId) {
+      document.getElementById("pdfPageInput").value = savedPageNum;
+      await initPdfViewer(activeBookId, savedPageNum);
+      if (autoJump) goToPdfPage(savedPageNum, false);
+    } else {
+      updatePdfBookmarkHighlight();
     }
   }
 
@@ -740,16 +915,36 @@ document.getElementById("modeTextBtn").onclick = () => { setReaderMode("text", r
 document.getElementById("jumpSavedBtn").onclick = () => jumpToSavedPosition();
 document.getElementById("prevPdfPageBtn").onclick = () => {
   const inp = document.getElementById("pdfPageInput");
-  inp.value = Math.max(1, Number(inp.value) - 1);
+  const next = Math.max(1, Number(inp.value) - 1);
+  goToPdfPage(next, true);
 };
 document.getElementById("nextPdfPageBtn").onclick = () => {
   const inp = document.getElementById("pdfPageInput");
-  inp.value = Math.min(Math.max(readerTotalPages, 1), Number(inp.value) + 1);
+  const next = Math.min(Math.max(readerTotalPages, 1), Number(inp.value) + 1);
+  goToPdfPage(next, true);
 };
+document.getElementById("goPdfPageBtn").onclick = () => {
+  goToPdfPage(document.getElementById("pdfPageInput").value, true);
+};
+document.getElementById("pdfPageInput").addEventListener("keydown", e => {
+  if (e.key === "Enter") goToPdfPage(e.target.value, true);
+});
 document.getElementById("savePdfPageBtn").onclick = async () => {
-  const page = Number(document.getElementById("pdfPageInput").value || 1);
-  await setProgress(null, "pdf_page", {page_num: page});
-  loadPdfFrame(page);
+  const btn = document.getElementById("savePdfPageBtn");
+  const maxP = Math.max(readerTotalPages, 1);
+  const page = Math.max(1, Math.min(maxP, Number(document.getElementById("pdfPageInput").value || 1)));
+  document.getElementById("pdfPageInput").value = page;
+  btn.disabled = true;
+  try {
+    await setProgress(null, "pdf_page", {page_num: page});
+    savedPageNum = page;
+    updatePdfBookmarkHighlight();
+    showPdfSavedToast(`Bookmarked Page ${page}`);
+  } catch (err) {
+    showPdfSavedToast(`Error: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+  }
 };
 
 document.getElementById("bookFile").onchange = e => {

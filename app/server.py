@@ -240,12 +240,34 @@ def make_handler(db_path: Path | None = None):
                 self._send_json(404, {"error": "Original binary file not available for this book."})
                 return
             raw = Path(row["file_path"]).read_bytes()
+            total = len(raw)
             mime_map = {"pdf": "application/pdf", "epub": "application/epub+zip", "md": "text/markdown", "txt": "text/plain"}
             ctype = mime_map.get(str(row["format"]).lower(), "application/octet-stream")
+            range_hdr = self.headers.get("Range", "").strip()
+            if range_hdr.startswith("bytes=") and total > 0:
+                spec = range_hdr[6:].split(",")[0].strip()
+                start_s, _, end_s = spec.partition("-")
+                start = int(start_s) if start_s else 0
+                end = int(end_s) if end_s else total - 1
+                start = max(0, min(start, total - 1))
+                end = max(start, min(end, total - 1))
+                chunk = raw[start : end + 1]
+                self.send_response(206)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                self.send_header("Content-Length", str(len(chunk)))
+                self.send_header("Cache-Control", "private, max-age=3600")
+                self.end_headers()
+                self.wfile.write(chunk)
+                return
+
             self.send_response(200)
             self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Disposition", "inline")
-            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Content-Length", str(total))
+            self.send_header("Cache-Control", "private, max-age=3600")
             self.end_headers()
             self.wfile.write(raw)
 
