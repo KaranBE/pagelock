@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from app.services.notes import build_chapter_revision_notes
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "instance" / "companion.db"
 
@@ -33,6 +36,7 @@ CREATE TABLE IF NOT EXISTS chapters (
     progress_pct_start REAL NOT NULL,
     progress_pct_end REAL NOT NULL,
     static_summary TEXT NOT NULL,
+    revision_notes_json TEXT NOT NULL DEFAULT '[]',
     UNIQUE(book_id, chapter_num)
 );
 
@@ -252,6 +256,7 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
     migrations = [
         ("books", "total_pages", "INTEGER NOT NULL DEFAULT 0"),
         ("books", "file_path", "TEXT"),
+        ("chapters", "revision_notes_json", "TEXT NOT NULL DEFAULT '[]'"),
         ("chunks", "page_num", "INTEGER"),
         ("progress_state", "last_chunk_id", "INTEGER"),
         ("progress_state", "last_page_num", "INTEGER NOT NULL DEFAULT 1"),
@@ -300,15 +305,9 @@ def seed_sample_book(conn: sqlite3.Connection) -> int:
         p_end = ch["progress_pct_end"]
         first_sentence = ch["chunks"][0][0].split(".")[0].strip()
         summary = f"Ch. {ch_num} ({ch['title']}): {first_sentence}."
-        conn.execute(
-            """
-            INSERT INTO chapters (book_id, chapter_num, title, progress_pct_start, progress_pct_end, static_summary)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (book_id, ch_num, ch["title"], p_start, p_end, summary),
-        )
         n = len(ch["chunks"])
         span = (p_end - p_start) / max(n, 1)
+        ch_records = []
         for idx, (text, has_code) in enumerate(ch["chunks"]):
             c_start = round(p_start + idx * span, 2)
             c_end = round(p_start + (idx + 1) * span, 2)
@@ -319,10 +318,26 @@ def seed_sample_book(conn: sqlite3.Connection) -> int:
                 """,
                 (book_id, ch_num, idx, c_start, c_end, text, 1 if has_code else 0),
             )
-            conn.execute(
-                "INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)",
-                (int(c_cur.lastrowid), text),
+            cid = int(c_cur.lastrowid)
+            conn.execute("INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)", (cid, text))
+            ch_records.append(
+                {
+                    "id": cid,
+                    "seq_idx": idx,
+                    "page_num": None,
+                    "progress_pct_end": c_end,
+                    "text": text,
+                    "has_code": has_code,
+                }
             )
+        notes_json = json.dumps(build_chapter_revision_notes(ch["title"], ch_records))
+        conn.execute(
+            """
+            INSERT INTO chapters (book_id, chapter_num, title, progress_pct_start, progress_pct_end, static_summary, revision_notes_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (book_id, ch_num, ch["title"], p_start, p_end, summary, notes_json),
+        )
 
     bookmark = conn.execute(
         "SELECT id FROM chunks WHERE book_id = ? AND progress_pct_end <= 32.0 ORDER BY progress_pct_end DESC LIMIT 1",

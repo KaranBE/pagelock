@@ -19,6 +19,7 @@ def main() -> None:
     serve_p = sub.add_parser("serve", help="Run local prototype web UI and REST API")
     serve_p.add_argument("--host", default="127.0.0.1")
     serve_p.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
+    serve_p.add_argument("--seed", action="store_true", help="Seed the sample engineering book if DB is empty")
 
     sub.add_parser("test", help="Run smoke and zero-spoiler boundary tests")
 
@@ -27,7 +28,7 @@ def main() -> None:
         path = init_db(seed=True)
         print(f"Initialized SQLite FTS5 database and seeded sample book at {path}")
     elif args.cmd == "serve":
-        run_server(host=args.host, port=args.port)
+        run_server(host=args.host, port=args.port, seed=args.seed)
     elif args.cmd == "test":
         suite = unittest.defaultTestLoader.discover("tests")
         result = unittest.TextTestRunner(verbosity=2).run(suite)

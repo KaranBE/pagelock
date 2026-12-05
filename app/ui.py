@@ -66,6 +66,15 @@ HTML_PAGE = """<!DOCTYPE html>
     .sc-search-bar input { flex: 1; border: 0; outline: none; background: transparent; font-size: 13.5px; color: var(--ink); }
     .sc-answer-box { margin-top: 14px; border-radius: 18px; background: #FCFBF9; border: 1px solid #EEEAE4; padding: 16px; font-size: 13.5px; line-height: 1.65; color: var(--ink); white-space: pre-line; }
     .sc-reader-frame { width: 100%; height: 680px; border: 1px solid var(--border); border-radius: 18px; background: #F8F7F5; }
+    .sc-accordion { display: flex; flex-direction: column; gap: 8px; max-height: 290px; overflow-y: auto; padding-right: 4px; }
+    details.sc-ch-item { border: 1px solid #EDE8E0; border-radius: 16px; background: #FCFBF9; overflow: hidden; transition: border-color .15s ease; }
+    details.sc-ch-item[open] { border-color: #DFCBB7; background: #FFFDFB; }
+    details.sc-ch-item.is-current { border-color: #E57D5B; background: #FEF9F3; }
+    details.sc-ch-item summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; font-size: 12.5px; font-weight: 700; }
+    details.sc-ch-item summary::-webkit-details-marker { display: none; }
+    details.sc-ch-item summary .sc-chevron { transition: transform .18s ease; color: #8F918F; }
+    details.sc-ch-item[open] summary .sc-chevron { transform: rotate(90deg); color: var(--ink); }
+    .sc-note-card { border-top: 1px solid #F0EAE1; padding: 10px 14px; background: #fff; font-size: 12px; }
   </style>
 </head>
 <body>
@@ -134,7 +143,7 @@ HTML_PAGE = """<!DOCTYPE html>
             <label id="dropZone" for="bookFile" class="sc-dropzone">
               <iconify-icon icon="lucide:file-plus-2" class="text-2xl text-[#AAA69E]"></iconify-icon>
               <p class="text-xs mt-2 font-semibold">Drop a PDF, EPUB, or notes file</p>
-              <p id="selectedFileName" class="text-[10px] text-[#9B9993] mt-1">Read inside Sidecar &amp; resume anytime</p>
+              <p id="selectedFileName" class="text-[10px] text-[#9B9993] mt-1">Read inside PageLock &amp; resume anytime</p>
               <input id="bookFile" type="file" class="hidden" accept=".epub,.pdf,.md,.txt,.azw,.kfx">
             </label>
             <button id="uploadBtn" class="spring sc-btn-coral mt-3 w-full">Upload &amp; Open Book</button>
@@ -156,13 +165,14 @@ HTML_PAGE = """<!DOCTYPE html>
 
           <section class="sc-card soft-shadow">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <span class="text-xs font-bold text-[#6B6E72]">Where did you stop?</span>
+              <span class="text-xs font-bold text-[#6B6E72]">Chapter contents &amp; revision notes</span>
               <div class="flex items-center gap-2">
                 <select id="chapterSelect" aria-label="Jump to chapter" class="sc-select text-[11px] py-1 px-2.5"></select>
+                <button id="toggleAllChBtn" type="button" class="text-xs font-semibold text-[#E57D5B] hover:text-[#C65A38]">Expand read</button>
                 <button id="toggleTocDrawerBtn" class="text-xs font-semibold text-[#A69A8A] hover:text-[#30343B]">Adjust chapters</button>
               </div>
             </div>
-            <div id="chapterPills" class="sc-pill-row"></div>
+            <div id="chapterAccordion" class="sc-accordion"></div>
 
             <div class="mt-4 flex items-center gap-4">
               <span class="text-xs font-bold w-8">0%</span>
@@ -228,7 +238,10 @@ HTML_PAGE = """<!DOCTYPE html>
             <div id="answerBox" class="sc-answer-box"></div>
 
             <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <button id="toggleRevisionNotesBtn" class="spring rounded-full border border-[#F2D5C2] bg-[#FEF9F3] text-[#C65A38] px-3.5 py-1.5 text-xs font-bold hidden">
+                  Chapter revision notes (<span id="revNoteCount">0</span>)
+                </button>
                 <button id="toggleQuotesBtn" class="spring rounded-full border border-[#CDE8D4] bg-[#F5FBF6] text-[#398254] px-3.5 py-1.5 text-xs font-bold">
                   View source passages (<span id="citeCount">0</span>)
                 </button>
@@ -241,6 +254,7 @@ HTML_PAGE = """<!DOCTYPE html>
               </span>
             </div>
 
+            <div id="revisionNotesDrawer" class="mt-4 space-y-2 hidden"></div>
             <div id="evidenceDrawer" class="mt-4 space-y-2.5 hidden"></div>
           </section>
         </section>
@@ -399,6 +413,20 @@ async function loadBooks(selectId = null) {
     localStorage.setItem("activeBookId", String(activeBookId));
     sel.value = activeBookId;
     renderActiveBook();
+  } else {
+    activeBookId = null;
+    localStorage.removeItem("activeBookId");
+    document.getElementById("headerSafeStatus").textContent = "Library empty";
+    document.getElementById("cardBookTitle").textContent = "No books loaded yet";
+    document.getElementById("cardBookAuthor").textContent = "Upload a DRM-free PDF, EPUB, or notes file below";
+    document.getElementById("cardFormatBadge").textContent = "READY";
+    document.getElementById("cardChapterTitle").textContent = "Waiting for book";
+    document.getElementById("cardPctText").textContent = "0%";
+    document.getElementById("cardProgressBar").style.width = "0%";
+    document.getElementById("cardResumeNote").textContent = "Upload a book to track progress & build revision notes";
+    document.getElementById("chapterAccordion").innerHTML = `<div class="rounded-2xl bg-[#FCFBF9] border border-[#EEEAE4] p-4 text-xs text-[#77756E]">Add a PDF, EPUB, or Markdown book on the left to generate chapter revision notes and read spoiler-free.</div>`;
+    document.getElementById("chapterSelect").innerHTML = "";
+    document.getElementById("tocBody").innerHTML = "";
   }
 }
 
@@ -445,17 +473,60 @@ function renderActiveBook() {
     chSelect.appendChild(opt);
   });
 
-  const pills = document.getElementById("chapterPills");
-  pills.innerHTML = "";
+  const acc = document.getElementById("chapterAccordion");
+  acc.innerHTML = "";
   b.chapters.forEach(ch => {
     const isCurrent = ch.chapter_num === chNum;
-    const readYet = ch.progress_pct_end <= b.progress.current_pct;
-    const btn = document.createElement("button");
-    btn.className = `spring sc-pill ${isCurrent ? "is-current" : (readYet ? "is-read" : "")}`;
-    btn.textContent = shortChapterLabel(ch);
-    btn.title = `${ch.title} (ends at ${Math.round(ch.progress_pct_end)}%)`;
-    btn.onclick = () => setProgress(ch.progress_pct_end, "pill");
-    pills.appendChild(btn);
+    const isLocked = Boolean(ch.locked || ch.progress_pct_start > b.progress.current_pct);
+    const notes = ch.revision_notes || [];
+    const badgeCls = isCurrent
+      ? "bg-[#E57D5B] text-white"
+      : (isLocked ? "bg-[#F1EFEA] text-[#9B9993]" : "bg-[#E7F5EB] text-[#2F7A4A]");
+    const badgeText = isCurrent ? "Reading now" : (isLocked ? "Locked ahead" : `Studied (${notes.length})`);
+
+    const det = document.createElement("details");
+    det.className = `sc-ch-item ${isCurrent ? "is-current" : ""}`;
+    if (isCurrent) det.open = true;
+
+    const notesHtml = isLocked
+      ? `<div class="sc-note-card text-[#8F918F]">Locked until you reach ${Math.round(ch.progress_pct_start)}% — spoiler-free guardrail active.</div>`
+      : (notes.length
+          ? notes.map(n => {
+              const pNum = Number(n.page_num || 0);
+              const cid = Number(n.chunk_id || 0);
+              const jumpLbl = pNum ? `p. ${pNum}` : `Ch. ${ch.chapter_num}`;
+              const apis = (n.apis || []).map(a => `<span class="rounded-full bg-[#F3EEE7] text-[#30343B] px-2 py-0.5 text-[10px] font-semibold">${escapeHtml(a)}</span>`).join(" ");
+              return `
+                <div class="sc-note-card">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="font-bold text-[#30343B]">${escapeHtml(n.topic)}</div>
+                    <button type="button" onclick="jumpToReference(${pNum}, ${cid}, ${ch.chapter_num})" class="spring inline-flex items-center gap-1 rounded-full bg-[#FEF4EC] hover:bg-[#E57D5B] text-[#C65A38] hover:text-white border border-[#F5D6C3] px-2 py-0.5 text-[10.5px] font-bold shrink-0">
+                      <iconify-icon icon="lucide:corner-up-right"></iconify-icon><span>${jumpLbl}</span>
+                    </button>
+                  </div>
+                  <p class="mt-1 mb-0 text-[11.5px] leading-5 text-[#5A5E65]">${escapeHtml(n.summary)}</p>
+                  ${apis ? `<div class="mt-1.5 flex flex-wrap gap-1">${apis}</div>` : ""}
+                </div>`;
+            }).join("")
+          : `<div class="sc-note-card text-[#8F918F]">Keep reading through this chapter to unlock revision notes.</div>`);
+
+    det.innerHTML = `
+      <summary>
+        <div class="flex items-center gap-2 min-w-0">
+          <iconify-icon icon="lucide:chevron-right" class="sc-chevron shrink-0"></iconify-icon>
+          <span class="truncate">${escapeHtml(ch.title)}</span>
+          <span class="rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${badgeCls}">${badgeText}</span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <span class="text-[11px] font-semibold text-[#8F918F]">${Math.round(ch.progress_pct_end)}%</span>
+          <button type="button" onclick="event.preventDefault(); event.stopPropagation(); setProgress(${ch.progress_pct_end}, 'pill')" class="spring rounded-full bg-white border border-[#E5E1DB] hover:border-[#30343B] text-[#30343B] px-2.5 py-0.5 text-[10.5px] font-bold">
+            Stop here
+          </button>
+        </div>
+      </summary>
+      <div>${notesHtml}</div>
+    `;
+    acc.appendChild(det);
   });
 
   const tbody = document.getElementById("tocBody");
@@ -465,7 +536,7 @@ function renderActiveBook() {
     tr.className = "border-b border-[#F3EFEA]";
     tr.innerHTML = `
       <td class="py-2 pr-2 font-bold">${ch.chapter_num}</td>
-      <td class="py-2 pr-2">${ch.title}</td>
+      <td class="py-2 pr-2">${escapeHtml(ch.title)}</td>
       <td class="py-2">
         <div class="flex items-center gap-1.5">
           <input type="number" class="w-16 rounded-full border border-[#E5E1DB] px-2.5 py-1 text-xs" value="${ch.progress_pct_end}" min="1" max="100" id="toc_${ch.chapter_num}">
@@ -540,8 +611,60 @@ function renderQuotes() {
 
 let lastRecapVariations = null;
 let lastRecapVariationLinks = null;
+let lastRevisionNotes = [];
+let revNotesExpanded = false;
 let lastAnswerLinks = [];
 let activeRecapStyle = "takeaways";
+
+function renderRevisionNotesDrawer() {
+  const btn = document.getElementById("toggleRevisionNotesBtn");
+  const drawer = document.getElementById("revisionNotesDrawer");
+  const totalCount = lastRevisionNotes.reduce((acc, ch) => acc + ((ch.notes || []).length), 0);
+  if (!totalCount) {
+    btn.classList.add("hidden");
+    drawer.classList.add("hidden");
+    return;
+  }
+  btn.classList.remove("hidden");
+  document.getElementById("revNoteCount").textContent = String(totalCount);
+  if (!revNotesExpanded) {
+    drawer.classList.add("hidden");
+    return;
+  }
+  drawer.classList.remove("hidden");
+  drawer.innerHTML = lastRevisionNotes.map((ch, idx) => {
+    const notes = ch.notes || [];
+    if (!notes.length) return "";
+    const itemsHtml = notes.map(n => {
+      const pNum = Number(n.page_num || 0);
+      const cid = Number(n.chunk_id || 0);
+      const jumpLbl = pNum ? `p. ${pNum}` : `Ch. ${ch.chapter_num}`;
+      const apis = (n.apis || []).map(a => `<span class="rounded-full bg-[#F3EEE7] text-[#30343B] px-2 py-0.5 text-[10px] font-semibold">${escapeHtml(a)}</span>`).join(" ");
+      return `
+        <div class="sc-note-card">
+          <div class="flex items-start justify-between gap-2">
+            <div class="font-bold text-[#30343B]">${escapeHtml(n.topic)}</div>
+            <button type="button" onclick="jumpToReference(${pNum}, ${cid}, ${ch.chapter_num})" class="spring inline-flex items-center gap-1 rounded-full bg-[#FEF4EC] hover:bg-[#E57D5B] text-[#C65A38] hover:text-white border border-[#F5D6C3] px-2 py-0.5 text-[10.5px] font-bold shrink-0">
+              <iconify-icon icon="lucide:corner-up-right"></iconify-icon><span>${jumpLbl}</span>
+            </button>
+          </div>
+          <p class="mt-1 mb-0 text-[11.5px] leading-5 text-[#5A5E65]">${escapeHtml(n.summary)}</p>
+          ${apis ? `<div class="mt-1.5 flex flex-wrap gap-1">${apis}</div>` : ""}
+        </div>`;
+    }).join("");
+    return `
+      <details class="sc-ch-item" ${idx === lastRevisionNotes.length - 1 ? "open" : ""}>
+        <summary>
+          <div class="flex items-center gap-2 min-w-0">
+            <iconify-icon icon="lucide:chevron-right" class="sc-chevron shrink-0"></iconify-icon>
+            <span class="truncate">${escapeHtml(ch.title)}</span>
+            <span class="rounded-full bg-[#E7F5EB] text-[#2F7A4A] px-2 py-0.5 text-[10px] font-bold shrink-0">${notes.length} notes</span>
+          </div>
+        </summary>
+        <div>${itemsHtml}</div>
+      </details>`;
+  }).join("");
+}
 
 function escapeHtml(str) {
   return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -646,6 +769,8 @@ async function runQuery(text) {
   lastAnswerLinks = data.answer_links || [];
   lastRecapVariations = data.recap_variations || null;
   lastRecapVariationLinks = data.recap_variation_links || null;
+  lastRevisionNotes = data.revision_notes || [];
+  revNotesExpanded = false;
   quotesExpanded = false;
   fullQuoteMode = false;
 
@@ -660,6 +785,7 @@ async function runQuery(text) {
   renderAnswerBoxContent("readAnswerBox", data.answer_text, refused ? [] : lastAnswerLinks, true);
   document.getElementById("readBoundaryBadge").innerHTML = `<iconify-icon icon="lucide:shield-check"></iconify-icon> <span>${refused ? "Upcoming chapters stayed hidden" : "Spoiler-free up to " + Math.round(data.current_pct) + "%"}</span>`;
   renderRecapStyleBar();
+  renderRevisionNotesDrawer();
   renderQuotes();
 }
 
@@ -885,33 +1011,55 @@ function renderReaderChunks(filterCh = "current") {
   } else if (readerChunksCache.length > 250) {
     list = readerChunksCache.slice(0, 250);
   }
-  let lastCh = null;
-  const parts = [];
+
+  const byChapter = [];
+  const chIndex = {};
   list.forEach(c => {
-    if (c.chapter_num !== lastCh) {
-      lastCh = c.chapter_num;
-      parts.push(`<div class="pt-4 pb-1 border-b border-[#EEEAE4]"><span class="text-[11px] font-bold uppercase tracking-wider text-[#E57D5B]">Chapter ${c.chapter_num}</span><h3 class="archivo text-lg font-bold">${chMap[c.chapter_num] || ""}</h3></div>`);
+    const chN = Number(c.chapter_num);
+    if (!(chN in chIndex)) {
+      chIndex[chN] = byChapter.length;
+      byChapter.push({chNum: chN, title: chMap[chN] || `Chapter ${chN}`, chunks: []});
     }
-    const isSaved = Number(c.id) === Number(savedBookmarkId);
-    const safe = c.text.replace(/</g, "&lt;");
-    const bodyHtml = c.has_code
-      ? `<pre class="code-block">${safe.replace(/```python\\n?|```/g, "")}</pre>`
-      : `<p class="text-sm leading-6 text-[#30343B]">${safe}</p>`;
-    const pageBadge = c.page_num ? `Page ${c.page_num}` : `${Math.round(c.progress_pct_end)}%`;
-    parts.push(`
-      <article id="reader-chunk-${c.id}" class="rounded-2xl p-4 transition-all ${isSaved ? "bg-[#FEF9F3] border-2 border-[#E57D5B]" : "bg-[#FAF8F5] border border-[#EEEAE4]"}">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <div class="flex items-center gap-2 text-[11px]">
-            <span class="font-bold text-[#88877F]">${pageBadge}</span>
-            ${isSaved ? '<span class="rounded-full bg-[#E57D5B] text-white px-2.5 py-0.5 font-bold">Bookmarked here</span>' : ""}
+    byChapter[chIndex[chN]].chunks.push(c);
+  });
+
+  const parts = byChapter.map((grp, idx) => {
+    const hasSaved = grp.chunks.some(c => Number(c.id) === Number(savedBookmarkId));
+    const openAttr = (filterCh !== "all" || hasSaved || idx === 0) ? "open" : "";
+    const cardsHtml = grp.chunks.map(c => {
+      const isSaved = Number(c.id) === Number(savedBookmarkId);
+      const safe = c.text.replace(/</g, "&lt;");
+      const bodyHtml = c.has_code
+        ? `<pre class="code-block">${safe.replace(/```python\\n?|```/g, "")}</pre>`
+        : `<p class="text-sm leading-6 text-[#30343B]">${safe}</p>`;
+      const pageBadge = c.page_num ? `Page ${c.page_num}` : `${Math.round(c.progress_pct_end)}%`;
+      return `
+        <article id="reader-chunk-${c.id}" class="rounded-2xl p-4 transition-all ${isSaved ? "bg-[#FEF9F3] border-2 border-[#E57D5B]" : "bg-white border border-[#EEEAE4]"}">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div class="flex items-center gap-2 text-[11px]">
+              <span class="font-bold text-[#88877F]">${pageBadge}</span>
+              ${isSaved ? '<span class="rounded-full bg-[#E57D5B] text-white px-2.5 py-0.5 font-bold">Bookmarked here</span>' : ""}
+            </div>
+            <button onclick="stopHereChunk(${c.id})" class="spring rounded-full ${isSaved ? "bg-[#30343B] text-white" : "bg-[#FAF8F5] border border-[#E5E1DB] text-[#30343B]"} px-3 py-1 text-[11px] font-semibold">
+              ${isSaved ? "Saved" : "Bookmark here"}
+            </button>
           </div>
-          <button onclick="stopHereChunk(${c.id})" class="spring rounded-full ${isSaved ? "bg-[#30343B] text-white" : "bg-white border border-[#E5E1DB] text-[#30343B]"} px-3 py-1 text-[11px] font-semibold">
-            ${isSaved ? "Saved" : "Bookmark here"}
-          </button>
-        </div>
-        ${bodyHtml}
-      </article>
-    `);
+          ${bodyHtml}
+        </article>
+      `;
+    }).join("");
+    return `
+      <details class="sc-ch-item ${hasSaved ? "is-current" : ""}" ${openAttr}>
+        <summary>
+          <div class="flex items-center gap-2 min-w-0">
+            <iconify-icon icon="lucide:chevron-right" class="sc-chevron shrink-0"></iconify-icon>
+            <span class="truncate">${escapeHtml(grp.title)}</span>
+          </div>
+          <span class="rounded-full bg-[#F3EEE7] text-[#6B6E72] px-2.5 py-0.5 text-[10.5px] font-semibold shrink-0">${grp.chunks.length} passages</span>
+        </summary>
+        <div class="p-3 space-y-3 bg-[#FCFBF9] border-t border-[#F0EAE1]">${cardsHtml}</div>
+      </details>
+    `;
   });
   container.innerHTML = parts.join("") || '<p class="text-xs text-[#88877F]">No passages in this chapter.</p>';
 }
@@ -999,6 +1147,18 @@ document.getElementById("navWorkspace").onclick = () => switchView("viewWorkspac
 document.getElementById("navRead").onclick = () => switchView("viewRead");
 document.getElementById("cardOpenReaderBtn").onclick = () => switchView("viewRead");
 document.getElementById("toggleTocDrawerBtn").onclick = () => document.getElementById("tocDrawer").classList.toggle("hidden");
+let allStudiedExpanded = false;
+document.getElementById("toggleAllChBtn").onclick = () => {
+  allStudiedExpanded = !allStudiedExpanded;
+  document.querySelectorAll("#chapterAccordion details.sc-ch-item").forEach(det => {
+    det.open = allStudiedExpanded ? !det.innerHTML.includes("Locked ahead") : det.classList.contains("is-current");
+  });
+  document.getElementById("toggleAllChBtn").textContent = allStudiedExpanded ? "Collapse all" : "Expand read";
+};
+document.getElementById("toggleRevisionNotesBtn").onclick = () => {
+  revNotesExpanded = !revNotesExpanded;
+  renderRevisionNotesDrawer();
+};
 
 document.getElementById("bookSelect").onchange = e => {
   activeBookId = Number(e.target.value);

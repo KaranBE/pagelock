@@ -207,8 +207,9 @@ def _build_catchup_variations(
     chunks: list[dict[str, Any]],
     packs: list[dict[str, Any]],
     target_chapter: int | None = None,
-) -> tuple[dict[str, str], list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
-    """Generate 3 distinct, zero-spoiler recap formats + matching citations & per-bullet jump refs."""
+    prior_only: bool = False,
+) -> tuple[dict[str, str], list[dict[str, Any]], dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Generate 3 zero-spoiler recap styles + matching citations, jump refs, & structured revision notes."""
     pack_by_ch = {int(p["chapter_num"]): p for p in packs}
     content_packs = [
         p for p in packs
@@ -218,6 +219,13 @@ def _build_catchup_variations(
     by_ch: dict[int, list[dict[str, Any]]] = {}
     for c in chunks:
         by_ch.setdefault(int(c["chapter_num"]), []).append(c)
+
+    def _pack_to_revision_entry(p: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "chapter_num": int(p["chapter_num"]),
+            "title": p["title"],
+            "notes": list(p.get("revision_notes") or []),
+        }
 
     # Specific-chapter recap mode (e.g. "Recap chapter 5"): focus entirely on that chapter's main points.
     if target_chapter is not None and target_chapter in pack_by_ch:
@@ -258,51 +266,80 @@ def _build_catchup_variations(
             },
             cited,
             {"takeaways": v1_links, "toolkit": v2_links, "bridge": v3_links},
+            [_pack_to_revision_entry(tp)],
         )
 
-    target_packs = (content_packs or packs)[-3:]
+    # Prior chapters mode: retrieve ALL content chapters strictly BEFORE current_chapter when >=2 exist.
+    pool = content_packs or packs
+    prior_packs = [p for p in pool if int(p["chapter_num"]) < current_chapter]
+    selected_packs = prior_packs if (prior_only and prior_packs) else pool
+    revision_notes_out = [_pack_to_revision_entry(p) for p in selected_packs]
 
-    # Variation 1: Key Takeaways (conceptual 1-sentence prose insight per chapter)
-    v1_lines = [f"Key takeaways up to Ch. {current_chapter} ({current_pct:.0f}%):"]
+    # When multiple prior chapters exist, pack concise 1-line summary across up to 4 prior chapters (<=60w).
+    summary_packs = selected_packs[-4:] if len(selected_packs) > 2 else selected_packs[-2:]
+    v1_header = (
+        f"Prior chapters before Ch. {current_chapter} ({current_pct:.0f}%):"
+        if (prior_only and prior_packs)
+        else f"Key takeaways up to Ch. {current_chapter} ({current_pct:.0f}%):"
+    )
+    v1_lines = [v1_header]
     v1_links: list[dict[str, Any]] = []
     v2_links: list[dict[str, Any]] = []
     cited_general: list[dict[str, Any]] = []
-    for p in target_packs[-2:]:
+    max_w_per_line = 9 if len(summary_packs) >= 3 else 17
+
+    for p in summary_packs:
         ch_n = int(p["chapter_num"])
         ch_list = by_ch.get(ch_n, [])
         label = _clean_chapter_label(p["title"])
-        insight = _extract_prose_insight(ch_list, p["title"], max_words=17, latest=False)
-        if not insight:
-            tools = _extract_topics_and_tools(p, ch_list)
-            insight = ", ".join(tools[:2]) if tools else "Core concepts introduced"
+        notes = p.get("revision_notes") or []
+        if notes:
+            first_note = notes[0]
+            words = first_note["summary"].split()[:max_w_per_line]
+            insight = " ".join(words).rstrip(",;:") + ("..." if len(first_note["summary"].split()) > max_w_per_line else "")
+            ref1 = {"chunk_id": first_note["chunk_id"], "chapter_num": ch_n, "page_num": first_note.get("page_num")}
+        else:
+            insight = _extract_prose_insight(ch_list, p["title"], max_words=max_w_per_line, latest=False)
+            if not insight:
+                tools = _extract_topics_and_tools(p, ch_list)
+                insight = ", ".join(tools[:2]) if tools else "Core concepts introduced"
+            prose_match = next((c for c in ch_list if not c.get("has_code")), ch_list[0] if ch_list else None)
+            ref1 = _chunk_ref(prose_match)
         v1_lines.append(f"- {label}: {insight} [Ch. {ch_n}]")
         prose_match = next((c for c in ch_list if not c.get("has_code")), ch_list[0] if ch_list else None)
-        code_match = next((c for c in ch_list if c.get("has_code")), prose_match)
         if prose_match:
             cited_general.append(prose_match)
-            ref1 = _chunk_ref(prose_match)
-            if ref1:
-                v1_links.append(ref1)
+        if ref1:
+            v1_links.append(ref1)
+        code_match = next((c for c in ch_list if c.get("has_code")), prose_match)
         if code_match:
             ref2 = _chunk_ref(code_match)
             if ref2:
                 v2_links.append(ref2)
 
-    # Variation 2: Concepts & Tools Cheat-Sheet (concrete APIs, patterns, & subtopics)
+    # Variation 2: Concepts & Tools Cheat-Sheet across selected chapters
     v2_lines = [f"Concepts & tools covered ({current_pct:.0f}%):"]
-    for p in target_packs[-2:]:
+    for p in summary_packs:
         ch_n = int(p["chapter_num"])
         label = _clean_chapter_label(p["title"])
-        tools = _extract_topics_and_tools(p, by_ch.get(ch_n, []))
-        detail = "; ".join(tools[:3]) if tools else _extract_prose_insight(by_ch.get(ch_n, []), p["title"], max_words=12)
+        notes = p.get("revision_notes") or []
+        note_apis = [a for n in notes for a in (n.get("apis") or [])]
+        unique_apis = list(dict.fromkeys(note_apis))[:3]
+        if unique_apis:
+            detail = "; ".join(f"`{a}`" for a in unique_apis)
+            if len(summary_packs) <= 2 and notes:
+                detail += f" ({notes[0]['topic'][:34]})"
+        else:
+            tools = _extract_topics_and_tools(p, by_ch.get(ch_n, []))
+            detail = "; ".join(tools[:3]) if tools else _extract_prose_insight(by_ch.get(ch_n, []), p["title"], max_words=10)
         v2_lines.append(f"- {label}: {detail} [Ch. {ch_n}]")
 
-    # Variation 3: Continuity Bridge (What you finished earlier -> Right where you paused)
+    # Variation 3: Continuity Bridge (Prior chapters -> Current spot)
     v3_lines = [f"Where you left off ({current_pct:.0f}%):"]
     v3_links: list[dict[str, Any]] = []
-    if len(target_packs) >= 2:
-        prev_p = target_packs[-2]
-        cur_p = target_packs[-1]
+    if len(pool) >= 2:
+        prev_p = pool[-2]
+        cur_p = pool[-1]
         prev_n, cur_n = int(prev_p["chapter_num"]), int(cur_p["chapter_num"])
         prev_list, cur_list = by_ch.get(prev_n, []), by_ch.get(cur_n, [])
         prev_tools = _extract_topics_and_tools(prev_p, prev_list)
@@ -318,8 +355,8 @@ def _build_catchup_variations(
                 r = _chunk_ref(lst[0])
                 if r:
                     v3_links.append(r)
-    elif target_packs:
-        cur_p = target_packs[-1]
+    elif pool:
+        cur_p = pool[-1]
         cur_n = int(cur_p["chapter_num"])
         cur_list = by_ch.get(cur_n, [])
         cur_spot = _extract_prose_insight(cur_list, cur_p["title"], max_words=22, latest=True)
@@ -337,6 +374,7 @@ def _build_catchup_variations(
         },
         cited_general or chunks[:3],
         {"takeaways": v1_links, "toolkit": v2_links, "bridge": v3_links},
+        revision_notes_out,
     )
 
 
@@ -354,6 +392,7 @@ def _deterministic_synthesis(
     intent = retrieval["intent"]
     recap_variations: dict[str, str] | None = None
     recap_variation_links: dict[str, list[dict[str, Any]]] | None = None
+    revision_notes_out: list[dict[str, Any]] | None = None
     cited_chunks = chunks[:3]
     answer_links: list[dict[str, Any]] = []
 
@@ -376,12 +415,13 @@ def _deterministic_synthesis(
         ans = "Two earlier concepts match within your boundary:\n" + "\n".join(bullets)
         answer_links = [r for r in (_chunk_ref(c) for c in chunks[:2]) if r]
     elif intent == "catchup_break_delta":
-        recap_variations, cited_chunks, recap_variation_links = _build_catchup_variations(
+        recap_variations, cited_chunks, recap_variation_links, revision_notes_out = _build_catchup_variations(
             current_chapter,
             current_pct,
             chunks,
             packs,
             target_chapter=retrieval.get("target_chapter"),
+            prior_only=bool(retrieval.get("prior_only", False)),
         )
         ans = recap_variations.get(recap_style, recap_variations["takeaways"])
         answer_links = recap_variation_links.get(recap_style, recap_variation_links["takeaways"])
@@ -421,6 +461,8 @@ def _deterministic_synthesis(
     if recap_variations is not None:
         out["recap_variations"] = recap_variations
         out["recap_variation_links"] = recap_variation_links
+    if revision_notes_out is not None:
+        out["revision_notes"] = revision_notes_out
     return out
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.db import utc_now_iso
+from app.services.notes import parse_and_filter_notes
 from app.services.telemetry import log_event
 
 STOP_WORDS = {
@@ -124,7 +125,7 @@ def get_bounded_chunks(
             selected.sort(key=lambda c: float(c["progress_pct_end"]))
             return _build_retrieval_result(conn, book_id, current_pct, intent, keywords, selected, target_chapter=ch_n)
 
-        # Pick representative prose + code chunks from up to the last 3 chapters read (skipping front matter if content read).
+        # Retrieve representative chunks across ALL chapters read (or strictly prior chapters if 'prior' asked).
         packs = conn.execute(
             """
             SELECT chapter_num, title, progress_pct_start, progress_pct_end
@@ -135,7 +136,12 @@ def get_bounded_chunks(
             (book_id, current_pct),
         ).fetchall()
         real_packs = [p for p in packs if not _is_front_matter_title(p["title"])]
-        target_packs = (real_packs or list(packs))[-3:]
+        pool_packs = real_packs or list(packs)
+        prior_only = "prior" in query_text.lower()
+        if prior_only and len(pool_packs) >= 2:
+            target_packs = pool_packs[:-1]
+        else:
+            target_packs = pool_packs
         selected_chunks: list[dict[str, Any]] = []
         seen_ids: set[int] = set()
         for p in target_packs:
@@ -203,7 +209,15 @@ def get_bounded_chunks(
                 (book_id, current_pct, limit),
             ).fetchall()
             selected_chunks = [dict(r) for r in reversed(rows)]
-        return _build_retrieval_result(conn, book_id, current_pct, intent, keywords, selected_chunks)
+        return _build_retrieval_result(
+            conn,
+            book_id,
+            current_pct,
+            intent,
+            keywords,
+            selected_chunks,
+            prior_only=prior_only,
+        )
 
     if intent == "code_walkthrough":
         code_matches: list[dict[str, Any]] = []
@@ -334,20 +348,22 @@ def _build_retrieval_result(
     *,
     target_chapter: int | None = None,
     forced_missing: list[str] | None = None,
+    prior_only: bool = False,
 ) -> dict[str, Any]:
-    """Evaluate boundary coverage confidence and package Static Chapter-Packs."""
-    packs = [
-        dict(r)
-        for r in conn.execute(
-            """
-            SELECT chapter_num, title, progress_pct_start, progress_pct_end, static_summary
-            FROM chapters
-            WHERE book_id = ? AND progress_pct_start <= ?
-            ORDER BY chapter_num ASC
-            """,
-            (book_id, current_pct),
-        ).fetchall()
-    ]
+    """Evaluate boundary coverage confidence and package Static Chapter-Packs + bounded revision notes."""
+    packs = []
+    for r in conn.execute(
+        """
+        SELECT chapter_num, title, progress_pct_start, progress_pct_end, static_summary, revision_notes_json
+        FROM chapters
+        WHERE book_id = ? AND progress_pct_start <= ?
+        ORDER BY chapter_num ASC
+        """,
+        (book_id, current_pct),
+    ).fetchall():
+        d = dict(r)
+        d["revision_notes"] = parse_and_filter_notes(d.pop("revision_notes_json", "[]"), current_pct)
+        packs.append(d)
 
     # Check if key query terms were actually hit in bounded chunks; distinguish missing vs future-only topics.
     joined_text = " ".join(c["text"].lower() for c in chunks)
@@ -379,6 +395,7 @@ def _build_retrieval_result(
     return {
         "intent": intent,
         "target_chapter": target_chapter,
+        "prior_only": prior_only,
         "chunks": chunks,
         "chapter_packs": packs,
         "insufficient_within_boundary": insufficient,
@@ -495,10 +512,17 @@ def get_book_reader_payload(conn: sqlite3.Connection, book_id: int) -> dict[str,
     if not book:
         raise ValueError(f"Book {book_id} not found.")
     prog = conn.execute("SELECT * FROM progress_state WHERE book_id = ?", (book_id,)).fetchone()
-    chapters = conn.execute(
-        "SELECT chapter_num, title, progress_pct_start, progress_pct_end FROM chapters WHERE book_id = ? ORDER BY chapter_num ASC",
+    current_pct = float(prog["current_pct"]) if prog else 0.0
+    chapters = []
+    for c in conn.execute(
+        "SELECT chapter_num, title, progress_pct_start, progress_pct_end, revision_notes_json FROM chapters WHERE book_id = ? ORDER BY chapter_num ASC",
         (book_id,),
-    ).fetchall()
+    ).fetchall():
+        d = dict(c)
+        notes = parse_and_filter_notes(d.pop("revision_notes_json", "[]"), current_pct)
+        d["revision_notes"] = notes if float(d["progress_pct_start"]) <= current_pct else []
+        d["locked"] = float(d["progress_pct_start"]) > current_pct
+        chapters.append(d)
     chunks = conn.execute(
         """
         SELECT id, chapter_num, seq_idx, page_num, progress_pct_start, progress_pct_end, text, has_code
@@ -604,10 +628,10 @@ def build_book_suggestions(conn: sqlite3.Connection, book_id: int) -> dict[str, 
         (book_id, current_pct),
     ).fetchall()
     content_packs = [p for p in packs if not _is_front_matter_title(p["title"])]
-    recap_pack = content_packs[-2] if len(content_packs) >= 2 else (content_packs[-1] if content_packs else (packs[-1] if packs else None))
-
-    if recap_pack:
-        recap_q = f"Recap {recap_pack['title']} before I keep reading."
+    if len(content_packs) >= 2:
+        recap_q = "Recap all prior chapters before I keep reading."
+    elif content_packs:
+        recap_q = f"Recap {content_packs[0]['title']} before I keep reading."
     else:
         recap_q = f"Catch me up through Chapter {current_ch}."
 

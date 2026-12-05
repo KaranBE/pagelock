@@ -14,6 +14,7 @@ from typing import Any
 from app.db import get_connection, init_db, utc_now_iso
 from app.services.ingest import IngestionError, ingest_uploaded_book
 from app.services.llm import synthesize_answer
+from app.services.notes import parse_and_filter_notes
 from app.services.retrieval import (
     build_book_suggestions,
     get_book_reader_payload,
@@ -40,15 +41,23 @@ def handle_api(
         for b in books_rows:
             bid = int(b["id"])
             prog = conn.execute("SELECT * FROM progress_state WHERE book_id = ?", (bid,)).fetchone()
-            chs = conn.execute(
-                "SELECT chapter_num, title, progress_pct_start, progress_pct_end, static_summary FROM chapters WHERE book_id = ? ORDER BY chapter_num ASC",
+            cur_pct = float(prog["current_pct"]) if prog else 0.0
+            chapters = []
+            for c in conn.execute(
+                "SELECT chapter_num, title, progress_pct_start, progress_pct_end, static_summary, revision_notes_json FROM chapters WHERE book_id = ? ORDER BY chapter_num ASC",
                 (bid,),
-            ).fetchall()
+            ).fetchall():
+                d = dict(c)
+                unlocked = float(d["progress_pct_start"]) <= cur_pct
+                notes = parse_and_filter_notes(d.pop("revision_notes_json", "[]"), cur_pct) if unlocked else []
+                d["revision_notes"] = notes
+                d["locked"] = not unlocked
+                chapters.append(d)
             books.append(
                 {
                     **dict(b),
                     "progress": dict(prog) if prog else {"current_chapter": 1, "current_pct": 0.0},
-                    "chapters": [dict(c) for c in chs],
+                    "chapters": chapters,
                     "suggestions": build_book_suggestions(conn, bid),
                 }
             )
@@ -199,6 +208,8 @@ def handle_api(
             res_body["recap_variations"] = synth["recap_variations"]
         if "recap_variation_links" in synth:
             res_body["recap_variation_links"] = synth["recap_variation_links"]
+        if "revision_notes" in synth:
+            res_body["revision_notes"] = synth["revision_notes"]
         return 200, res_body
 
     m = re.fullmatch(r"/api/v1/queries/(\d+)/citation", path)
@@ -342,9 +353,9 @@ def make_handler(db_path: Path | None = None):
     return Handler
 
 
-def run_server(host: str = "127.0.0.1", port: int = 8765, db_path: Path | None = None) -> None:
+def run_server(host: str = "127.0.0.1", port: int = 8765, db_path: Path | None = None, seed: bool = False) -> None:
     """Initialize DB if needed and start local HTTP server."""
-    target = init_db(db_path=db_path, seed=True)
+    target = init_db(db_path=db_path, seed=seed)
     server = ThreadingHTTPServer((host, port), make_handler(target))
     print(f"Kindle Companion prototype running at http://{host}:{port} (DB: {target})")
     server.serve_forever()

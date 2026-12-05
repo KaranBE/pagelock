@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import math
 import re
 import sqlite3
@@ -17,6 +18,7 @@ from xml.etree import ElementTree as ET
 from pypdf import PdfReader
 
 from app.db import utc_now_iso
+from app.services.notes import build_chapter_revision_notes
 from app.services.telemetry import log_event
 
 SUPPORTED_EXTENSIONS = {".epub", ".pdf", ".md", ".txt"}
@@ -471,6 +473,7 @@ def _persist_book_contents(
         ch_start = round((running_chars / total_chars) * 100.0, 2)
         summary = _build_chapter_summary(ch)
         ch_end = ch_start
+        ch_records: list[dict[str, Any]] = []
         for idx, item in enumerate(ch["chunks"]):
             text = str(item[0])
             has_code = bool(item[1])
@@ -491,12 +494,23 @@ def _persist_book_contents(
                 first_chunk_id = cid
                 first_chunk_end = round(max(1.0, c_end), 1)
             conn.execute("INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)", (cid, text))
+            ch_records.append(
+                {
+                    "id": cid,
+                    "seq_idx": idx,
+                    "page_num": page_num,
+                    "progress_pct_end": c_end,
+                    "text": text,
+                    "has_code": has_code,
+                }
+            )
+        notes_json = json.dumps(build_chapter_revision_notes(ch["title"], ch_records, subtopics=ch.get("subtopics")))
         conn.execute(
             """
-            INSERT INTO chapters (book_id, chapter_num, title, progress_pct_start, progress_pct_end, static_summary)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO chapters (book_id, chapter_num, title, progress_pct_start, progress_pct_end, static_summary, revision_notes_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (book_id, ch_num, ch["title"], ch_start, ch_end, summary),
+            (book_id, ch_num, ch["title"], ch_start, ch_end, summary, notes_json),
         )
     return total_chunks, code_chunks, len(chapters), first_chunk_id, first_chunk_end
 

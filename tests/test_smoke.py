@@ -277,18 +277,28 @@ class KindleCompanionSmokeTests(unittest.TestCase):
         _, books_res = handle_api(self.conn, "GET", "/api/v1/books")
         book = next(b for b in books_res["books"] if b["id"] == bid)
         self.assertIn("suggestions", book)
-        self.assertIn("Data Structures", book["suggestions"]["recap"])
+        self.assertIn("prior", book["suggestions"]["recap"].lower())
 
-        # 1) Recap prior chapter + verify all 3 recap variations stay <=60 words
+        # 1) Recap prior chapters + verify all 3 recap variations & chapter revision notes stay <=60 words
         _, r_recap = handle_api(self.conn, "POST", f"/api/v1/books/{bid}/query", {"query": book["suggestions"]["recap"]})
         self.assertEqual(r_recap["intent_type"], "catchup_break_delta")
         self.assertFalse(r_recap["insufficient_within_boundary"])
         self.assertIn("Data Structures", r_recap["answer_text"])
+        self.assertEqual([n["chapter_num"] for n in r_recap["revision_notes"]], [1])
+        self.assertGreaterEqual(len(r_recap["revision_notes"][0]["notes"]), 1)
         self.assertEqual(set(r_recap["recap_variations"].keys()), {"takeaways", "toolkit", "bridge"})
         self.assertEqual(set(r_recap["recap_variation_links"].keys()), {"takeaways", "toolkit", "bridge"})
         self.assertGreaterEqual(len(r_recap["answer_links"]), 1)
         for txt in r_recap["recap_variations"].values():
             self.assertLessEqual(len(txt.split()), 60)
+
+        # 1a) Prior-chapter revision notes on 9-ch book at Ch.4 (32%) return Ch.1..3 & lock Ch.5..9
+        _, r_ddia = handle_api(self.conn, "POST", "/api/v1/books/1/query", {"query": "Recap prior chapter"})
+        self.assertEqual([n["chapter_num"] for n in r_ddia["revision_notes"]], [1, 2, 3])
+        _, books_after = handle_api(self.conn, "GET", "/api/v1/books")
+        ddia_chs = books_after["books"][0]["chapters"]
+        self.assertTrue(all(not ch["locked"] and len(ch["revision_notes"]) >= 1 for ch in ddia_chs[:3]))
+        self.assertTrue(all(ch["locked"] and ch["revision_notes"] == [] for ch in ddia_chs[4:]))
 
         # 1b) Explicit chapter request ("Recap chapter 1") focuses on Chapter 1 and blocks unread Chapter 2
         handle_api(self.conn, "POST", f"/api/v1/books/{bid}/progress", {"current_pct": 50.0, "input_mode": "pill"})
