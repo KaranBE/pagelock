@@ -6,16 +6,17 @@ import json
 import re
 from typing import Any
 
-_HEADING_PAT = re.compile(r"(?:^|\n)\s*(\d+\.\d+\.?\s+[A-Z][^\n|]{4,68})")
+_HEADING_PAT = re.compile(r"(?:^|\n|\s)(\d+\.\d+\.?\s+[A-Z][^\n|]{4,80})")
 _API_PAT = re.compile(
     r"\b([a-zA-Z_]\w*\.[a-zA-Z_]\w*|(?:open|print|round|sorted|zip|gzip|bz2|pickle|csv|json|deque|heapq|Decimal|StringIO|fnmatch|yield|mmap|tempfile|WAL|LSM|MVCC|2PL|Raft)\b)"
 )
-_SKIP_API_EXTS = (".txt", ".py", ".csv", ".json", ".xml", ".html", ".md", ".log", ".bin", ".gz", ".bz2")
+_SKIP_API_TLDS = (".txt", ".py", ".csv", ".json", ".xml", ".html", ".md", ".log", ".bin", ".gz", ".bz2", ".com", ".org", ".net", ".edu", ".csp", ".io")
 
 
 def _clean_prose(text: str, ch_title: str) -> str:
     """Normalize PDF/EPUB prose by stripping headers, page markers, and extra whitespace."""
     clean = re.sub(r"\s*\|\s*\d+\b", " ", text)
+    clean = re.sub(r"\d+\.\d+\.\s+[A-Z][^\n|]{4,75}(?=\s+(?:Problem|Solution|Discussion)\b)", " ", clean)
     clean = re.sub(r"\s+", " ", clean).strip()
     core = re.sub(r"^(?:Chapter|CHAPTER)\s+\d+\.?\s*", "", (ch_title or "").strip())
     if core:
@@ -25,12 +26,12 @@ def _clean_prose(text: str, ch_title: str) -> str:
 
 
 def _extract_apis(text: str, limit: int = 4) -> list[str]:
-    """Collect distinct technical APIs/terms from a note segment."""
+    """Collect distinct technical APIs/terms from a note segment (excluding domains/filenames)."""
     found: list[str] = []
     for m in _API_PAT.finditer(text):
         sym = m.group(1)
         low = sym.lower()
-        if low.endswith(_SKIP_API_EXTS) or low.startswith(("chapter.", "e.g", "i.e")) or sym[0].isdigit():
+        if low.endswith(_SKIP_API_TLDS) or low.startswith(("chapter.", "e.g", "i.e", "my.", "www.", "errata.")) or sym[0].isdigit():
             continue
         if sym not in found:
             found.append(sym)
@@ -39,78 +40,118 @@ def _extract_apis(text: str, limit: int = 4) -> list[str]:
     return found
 
 
-def _summarize_bucket(texts: list[str], ch_title: str, max_words: int = 38) -> str:
-    """Build a coherent 1-2 sentence detailed revision note from bucket prose."""
-    joined = " ".join(_clean_prose(t, ch_title) for t in texts if t.strip())
-    # Prefer Problem/Solution/Discussion essence cleanly without mid-word cutoffs.
-    sol_m = re.search(r"\bSolution\s+([^?!]{22,220}\.)", joined)
-    if sol_m:
-        candidate = sol_m.group(1).strip()
-        # Include second clarifying sentence if concise.
-        rest = joined[sol_m.end() :].strip()
-        extra_sents = re.split(r"(?<=[.!?])\s+", rest)
-        if extra_sents and len(extra_sents[0].split()) >= 5:
-            combined = f"{candidate} {extra_sents[0]}".strip()
-            if len(combined.split()) <= max_words:
-                return combined
-        words = candidate.split()
-        return candidate if len(words) <= max_words else (" ".join(words[:max_words]).rstrip(",;:") + "...")
-
-    cleaned = re.sub(r"^\d+\.\d+\.?\s+[A-Z][^.\n]{4,68}\s*", "", joined).strip()
-    cleaned = re.sub(r"^(?:Problem|Solution|Discussion)\s+", "", cleaned).strip()
-    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if len(s.split()) >= 5]
+def _polish_summary_text(text: str, max_words: int = 38) -> str:
+    """Drop trailing 'For example:' colons, code tracebacks, and mid-sentence fragments cleanly."""
+    clean = re.sub(r"\s+For example:\s*$", ".", text).strip()
+    clean = re.sub(r"^[^A-Z\"']{0,2}[a-z][^A-Z]{0,60}?\.\s+", "", clean)
+    sents = [
+        s.strip()
+        for s in re.split(r"(?<=[.!?])\s+", clean)
+        if len(s.split()) >= 5 and s[0].isupper() and not s.startswith(("Traceback ", "File \""))
+    ]
     picked: list[str] = []
     word_count = 0
     for s in sents:
-        w = len(s.split())
+        s_fixed = re.sub(r"\s*For example:\s*$", ".", s)
+        w = len(s_fixed.split())
         if picked and word_count + w > max_words:
             break
-        picked.append(s)
+        picked.append(s_fixed)
         word_count += w
         if word_count >= max_words or len(picked) >= 2:
             break
     if not picked:
-        words = cleaned.split()[:max_words]
-        return " ".join(words).rstrip(",;:") + ("..." if len(cleaned.split()) > max_words else "")
+        words = clean.split()[:max_words]
+        res = " ".join(words).rstrip(",;:")
+        return res + ("..." if len(clean.split()) > max_words else "")
     res = " ".join(picked)
     if len(res.split()) > max_words:
         res = " ".join(res.split()[:max_words]).rstrip(",;:") + "..."
     return res
 
 
+def _summarize_bucket(texts: list[str], ch_title: str, max_words: int = 38) -> str:
+    """Build a coherent 1-2 sentence detailed revision note from bucket prose."""
+    joined = " ".join(_clean_prose(t, ch_title) for t in texts if t.strip())
+    sol_m = re.search(r"\bSolution\s+([^?!]{22,260}\.)", joined)
+    if sol_m:
+        candidate = sol_m.group(1).strip()
+        rest = joined[sol_m.end() :].strip()
+        combined = f"{candidate} {rest}".strip() if rest else candidate
+        return _polish_summary_text(combined, max_words=max_words)
+
+    cleaned = re.sub(r"^(?:Problem|Solution|Discussion)\s+", "", joined).strip()
+    return _polish_summary_text(cleaned, max_words=max_words)
+
+
+def _match_section_heading(raw_text: str, expected_ch_prefix: str | None) -> tuple[str, str] | None:
+    """Detect a real numbered section heading (e.g. '1.3. Keeping the Last N Items') in a chunk."""
+    for m in _HEADING_PAT.finditer(raw_text):
+        prefix_start = max(0, m.start() - 12)
+        before = raw_text[prefix_start : m.start()].lower()
+        if "recipe" in before or "section" in before or "see" in before:
+            continue
+        raw_h = re.sub(r"\s+", " ", m.group(1)).strip()
+        num_m = re.match(r"^(\d+\.\d+)\.?\s+(.+)$", raw_h)
+        if not num_m:
+            continue
+        sec_num, title_rest = num_m.group(1), num_m.group(2)
+        if expected_ch_prefix and not sec_num.startswith(f"{expected_ch_prefix}."):
+            continue
+        # Strip trailing 'Problem ...' / '| 23' noise from inline headings.
+        title_rest = re.split(r"\s+(?:Problem|Solution|Discussion)\b", title_rest)[0].strip().rstrip(".,:")
+        if len(title_rest) < 4:
+            continue
+        return sec_num, f"{sec_num}. {title_rest}"
+    return None
+
+
 def build_chapter_revision_notes(
     ch_title: str,
     chunk_records: list[dict[str, Any]],
     subtopics: list[str] | None = None,
-    max_notes: int = 12,
+    max_notes: int = 24,
 ) -> list[dict[str, Any]]:
     """Build structured, progress-stamped revision notes for every key concept in a chapter."""
     if not chunk_records:
         return []
 
+    ch_num_m = re.match(r"^(?:Chapter|CHAPTER)\s+(\d+)\b", (ch_title or "").strip())
+    expected_prefix = ch_num_m.group(1) if ch_num_m else None
+
     buckets: list[dict[str, Any]] = []
+    bucket_by_sec: dict[str, dict[str, Any]] = {}
     cur_bucket: dict[str, Any] | None = None
+    saw_numbered_sections = False
 
     for ch in chunk_records:
         raw_text = str(ch["text"])
-        heading_m = _HEADING_PAT.search(raw_text)
-        if heading_m:
-            topic = re.sub(r"\s+", " ", heading_m.group(1)).strip().rstrip(".")
-            if cur_bucket and (cur_bucket["prose"] or cur_bucket["all_text"]):
+        heading = _match_section_heading(raw_text, expected_prefix)
+        if heading:
+            saw_numbered_sections = True
+            sec_num, full_topic = heading
+            if sec_num in bucket_by_sec:
+                # Re-point active bucket to existing recipe when encountering running page header.
+                cur_bucket = bucket_by_sec[sec_num]
+                if len(full_topic) > len(cur_bucket["topic"]):
+                    cur_bucket["topic"] = full_topic
+            else:
+                cur_bucket = {
+                    "sec_num": sec_num,
+                    "topic": full_topic,
+                    "prose": [],
+                    "all_text": [],
+                    "chunk_id": int(ch["id"]),
+                    "page_num": int(ch["page_num"]) if ch.get("page_num") else None,
+                    "pct_end": round(float(ch["progress_pct_end"]), 2),
+                }
                 buckets.append(cur_bucket)
-            cur_bucket = {
-                "topic": topic,
-                "prose": [] if ch.get("has_code") else [raw_text],
-                "all_text": [raw_text],
-                "chunk_id": int(ch["id"]),
-                "page_num": int(ch["page_num"]) if ch.get("page_num") else None,
-                "pct_end": round(float(ch["progress_pct_end"]), 2),
-            }
-            continue
+                bucket_by_sec[sec_num] = cur_bucket
 
         if cur_bucket is None:
             fallback_topic = subtopics[0] if subtopics else re.sub(r"^(?:Chapter|CHAPTER)\s+\d+\.?\s*", "", ch_title).strip() or ch_title
             cur_bucket = {
+                "sec_num": "",
                 "topic": fallback_topic,
                 "prose": [],
                 "all_text": [],
@@ -118,6 +159,7 @@ def build_chapter_revision_notes(
                 "page_num": int(ch["page_num"]) if ch.get("page_num") else None,
                 "pct_end": round(float(ch["progress_pct_end"]), 2),
             }
+            buckets.append(cur_bucket)
 
         cur_bucket["all_text"].append(raw_text)
         if not ch.get("has_code"):
@@ -126,13 +168,9 @@ def build_chapter_revision_notes(
                 cur_bucket["page_num"] = int(ch["page_num"])
         cur_bucket["pct_end"] = max(cur_bucket["pct_end"], round(float(ch["progress_pct_end"]), 2))
 
-        # Split non-recipe prose-heavy chapters into clean ~3-chunk concept notes.
-        if not _HEADING_PAT.search(raw_text) and len(cur_bucket["prose"]) >= 3 and len(buckets) < max_notes:
-            buckets.append(cur_bucket)
+        # Only chunk prose into multiple Concept buckets when a chapter has no numbered subsections.
+        if not saw_numbered_sections and len(cur_bucket["prose"]) >= 4 and len(buckets) < max_notes:
             cur_bucket = None
-
-    if cur_bucket and (cur_bucket["prose"] or cur_bucket["all_text"]):
-        buckets.append(cur_bucket)
 
     notes: list[dict[str, Any]] = []
     for idx, b in enumerate(buckets[:max_notes]):
@@ -141,7 +179,7 @@ def build_chapter_revision_notes(
         if not summary:
             continue
         topic = b["topic"]
-        if len(buckets) > 1 and topic == buckets[0]["topic"] and idx > 0:
+        if len(buckets) > 1 and topic == buckets[0]["topic"] and idx > 0 and not b["sec_num"]:
             topic = f"{re.sub(r'^(?:Chapter|CHAPTER)\\s+\\d+\\.?\\s*', '', ch_title).strip()} — Concept {idx + 1}"
         apis = _extract_apis(" ".join(b["all_text"]), limit=4)
         notes.append(

@@ -66,15 +66,20 @@ HTML_PAGE = """<!DOCTYPE html>
     .sc-search-bar input { flex: 1; border: 0; outline: none; background: transparent; font-size: 13.5px; color: var(--ink); }
     .sc-answer-box { margin-top: 14px; border-radius: 18px; background: #FCFBF9; border: 1px solid #EEEAE4; padding: 16px; font-size: 13.5px; line-height: 1.65; color: var(--ink); white-space: pre-line; }
     .sc-reader-frame { width: 100%; height: 680px; border: 1px solid var(--border); border-radius: 18px; background: #F8F7F5; }
-    .sc-accordion { display: flex; flex-direction: column; gap: 8px; max-height: 290px; overflow-y: auto; padding-right: 4px; }
-    details.sc-ch-item { border: 1px solid #EDE8E0; border-radius: 16px; background: #FCFBF9; overflow: hidden; transition: border-color .15s ease; }
+    .sc-accordion { display: block; max-height: 340px; overflow-y: auto; padding-right: 4px; }
+    details.sc-ch-item { display: block; border: 1px solid #EDE8E0; border-radius: 14px; background: #FCFBF9; overflow: hidden; margin-bottom: 8px; transition: border-color .15s ease; }
     details.sc-ch-item[open] { border-color: #DFCBB7; background: #FFFDFB; }
     details.sc-ch-item.is-current { border-color: #E57D5B; background: #FEF9F3; }
-    details.sc-ch-item summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; font-size: 12.5px; font-weight: 700; }
+    details.sc-ch-item summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; font-size: 12.5px; font-weight: 700; min-height: 42px; }
     details.sc-ch-item summary::-webkit-details-marker { display: none; }
-    details.sc-ch-item summary .sc-chevron { transition: transform .18s ease; color: #8F918F; }
+    details.sc-ch-item summary .sc-ch-left { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+    details.sc-ch-item summary .sc-ch-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    details.sc-ch-item summary .sc-ch-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    details.sc-ch-item summary .sc-chevron { transition: transform .18s ease; color: #8F918F; flex-shrink: 0; }
     details.sc-ch-item[open] summary .sc-chevron { transform: rotate(90deg); color: var(--ink); }
-    .sc-note-card { border-top: 1px solid #F0EAE1; padding: 10px 14px; background: #fff; font-size: 12px; }
+    .sc-notes-body { max-height: 240px; overflow-y: auto; border-top: 1px solid #F0EAE1; background: #fff; }
+    .sc-note-card { border-bottom: 1px solid #F3EFE9; padding: 10px 14px; background: #fff; font-size: 12px; }
+    .sc-note-card:last-child { border-bottom: 0; }
   </style>
 </head>
 <body>
@@ -486,7 +491,6 @@ function renderActiveBook() {
 
     const det = document.createElement("details");
     det.className = `sc-ch-item ${isCurrent ? "is-current" : ""}`;
-    if (isCurrent) det.open = true;
 
     const notesHtml = isLocked
       ? `<div class="sc-note-card text-[#8F918F]">Locked until you reach ${Math.round(ch.progress_pct_start)}% — spoiler-free guardrail active.</div>`
@@ -512,19 +516,19 @@ function renderActiveBook() {
 
     det.innerHTML = `
       <summary>
-        <div class="flex items-center gap-2 min-w-0">
-          <iconify-icon icon="lucide:chevron-right" class="sc-chevron shrink-0"></iconify-icon>
-          <span class="truncate">${escapeHtml(ch.title)}</span>
+        <div class="sc-ch-left">
+          <iconify-icon icon="lucide:chevron-right" class="sc-chevron"></iconify-icon>
+          <span class="sc-ch-title" title="${escapeHtml(ch.title)}">${escapeHtml(ch.title)}</span>
           <span class="rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${badgeCls}">${badgeText}</span>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="sc-ch-right">
           <span class="text-[11px] font-semibold text-[#8F918F]">${Math.round(ch.progress_pct_end)}%</span>
           <button type="button" onclick="event.preventDefault(); event.stopPropagation(); setProgress(${ch.progress_pct_end}, 'pill')" class="spring rounded-full bg-white border border-[#E5E1DB] hover:border-[#30343B] text-[#30343B] px-2.5 py-0.5 text-[10.5px] font-bold">
             Stop here
           </button>
         </div>
       </summary>
-      <div>${notesHtml}</div>
+      <div class="sc-notes-body">${notesHtml}</div>
     `;
     acc.appendChild(det);
   });
