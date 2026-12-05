@@ -153,6 +153,20 @@ class KindleCompanionSmokeTests(unittest.TestCase):
         s_del, _ = handle_api(self.conn, "DELETE", f"/api/v1/books/{new_id}")
         self.assertEqual(s_del, 200)
 
+    def test_motion_light_ui_renders_expected_controls(self) -> None:
+        from app.ui import HTML_PAGE
+
+        for marker in (
+            "Zero-spoiler mode on",
+            "Layer 1",
+            "Layer 2",
+            "Layer 3",
+            "Kindle sidecar (380px)",
+            "/api/v1/books",
+            "/api/v1/telemetry",
+        ):
+            self.assertIn(marker, HTML_PAGE)
+
 
 if __name__ == "__main__":
     unittest.main()

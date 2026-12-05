@@ -10,7 +10,7 @@ Local-first, zero-spoiler reading sidecar for **DRM-free technical ebooks** (O'R
 
 | Layer | Prototype Choice | Rationale |
 | :--- | :--- | :--- |
-| **Frontend (`Epic 5`)** | HTML + Bootstrap 5 + Vanilla JS (`380px` Kindle-sidecar layout) | Zero-build browser UI designed to snap beside Kindle for Mac with Layer 1–3 progressive evidence disclosure. |
+| **Frontend (`Epic 5`)** | Motion Light HTML + Tailwind + Iconify UI (`Sidecar + 3-Layer Citations`, from SuperDesign share) | `Archivo`/`Manrope` warm parchment (`#F8F7F5`) workspace + compact `380px` charcoal Kindle Sidecar synced live to SQLite. |
 | **Backend (`Epic 1–4`)** | Python `3.14` HTTP/REST Server (`app/server.py`) | Zero external framework bloat; exposes clean JSON `/api/v1/*` endpoints alongside HTML views. |
 | **Database (`Epic 1, 3`)** | SQLite + FTS5 (`instance/companion.db`) | Local-first privacy for paid/work books (`0` cloud indexing) + deterministic SQL `progress_pct_end <= current_pct` pre-filter. |
 | **Parsing (`Epic 1`)** | Python stdlib `zipfile`/`xml` (EPUB) + `pypdf` (PDF) | Preserves `<pre>`/`<code>` blocks atomically, rejects DRM-encrypted archives & scanned image PDFs explicitly. |
