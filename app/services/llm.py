@@ -102,15 +102,15 @@ def _extract_distinct_main_points(
     solutions: list[tuple[str, dict[str, Any]]] = []
     for chunk in prose:
         clean = re.sub(r"\s+", " ", chunk["text"]).strip()
-        for m in re.finditer(r"\bSolution\s+([^?!]{22,120}\.)", clean):
+        for m in re.finditer(r"\bSolution\s+([^.?!]{22,110}\.)", clean):
             s = m.group(1).strip()
             low = s.lower()
             if s.endswith(("functools.", "e.g.", "i.e.")) or len(s.split()) < 6:
                 continue
-            if low.startswith(("simply ", "this problem is easily")):
+            if low.startswith(("simply ", "this problem is easily")) or any(v in low for v in ("this task", "such files", "such operations")):
                 continue
             words = s.split()
-            txt = " ".join(words[:max_words_each]).rstrip(",;:") + ("..." if len(words) > max_words_each else "")
+            txt = s if len(words) <= max_words_each else (" ".join(words[:max_words_each]).rstrip(",;:") + "...")
             solutions.append((txt, chunk))
     if len(solutions) >= 2:
         if len(solutions) <= count:
