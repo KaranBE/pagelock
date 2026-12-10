@@ -19,4 +19,4 @@ ENV PYTHONUNBUFFERED=1 \
 
 EXPOSE 7860
 
-CMD ["python3", "run.py", "serve", "--host", "0.0.0.0", "--port", "7860", "--seed"]
+CMD ["sh", "-c", "python3 run.py serve --host 0.0.0.0 --port ${PORT:-7860} --seed"]

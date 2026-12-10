@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: pagelock
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python3 run.py serve --host 0.0.0.0 --port $PORT --seed
+    envVars:
+      - key: FAKE_LLM
+        value: "1"
+      - key: PYTHONUNBUFFERED
+        value: "1"
