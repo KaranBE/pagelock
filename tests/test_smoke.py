@@ -321,6 +321,92 @@ class KindleCompanionSmokeTests(unittest.TestCase):
         self.assertFalse(r_code["insufficient_within_boundary"])
         self.assertTrue(any(c["chapter_num"] in {1, 2} for c in r_code["citations"]))
 
+    def test_gemini_live_and_fallback_recap_chapter_2_at_chapter_4_bookmark(self) -> None:
+        import io as _io
+        import json as _json
+        import unittest.mock as mock
+
+        md = (
+            "# Chapter 0. Front Matter\nPreface notes for the reader.\n\n"
+            "# 1. Data Structures and Algorithms\nUnpacking tuples and deque buffers keep sequence code concise.\n\n"
+            "# 2. Strings and Text\nUse re.split for multiple delimiters and textwrap to reformat text cleanly.\n\n"
+            "# 3. Numbers, Dates, and Times\nUse decimal.Decimal when floating-point rounding cannot be tolerated.\n\n"
+            "# 4. Iterators and Generators\nYield builds lazy generator pipelines without loading lists into memory.\n"
+        )
+        _, up = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/books",
+            {"filename": "cookbook_toc.md", "content_base64": base64.b64encode(md.encode()).decode()},
+        )
+        bid = up["book_id"]
+
+        # Bookmark till Ch. 4 (internal chapter_num=4 is "3. Numbers...", chapter_num=5 is "4. Iterators...")
+        ch4_pct = self.conn.execute(
+            "SELECT progress_pct_end FROM chapters WHERE book_id = ? AND title LIKE '4.%'", (bid,)
+        ).fetchone()[0]
+        handle_api(self.conn, "POST", f"/api/v1/books/{bid}/progress", {"current_pct": float(ch4_pct), "input_mode": "pdf_page"})
+
+        prev_fake = os.environ.get("FAKE_LLM")
+        prev_key = os.environ.get("GEMINI_API_KEY")
+        os.environ["FAKE_LLM"] = "0"
+        os.environ["GEMINI_API_KEY"] = "test-gemini-key"
+        try:
+            # 1) Mocked Gemini succeeds: preserves target chapter 2, recap_variations, revision_notes & answer_links
+            class _FakeResp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self):
+                    payload = {
+                        "candidates": [{
+                            "content": {
+                                "parts": [{"text": "- Use re.split for multiple delimiters [Ch. 3]\n- Use textwrap to reformat output [Ch. 3]"}]
+                            }
+                        }]
+                    }
+                    return _json.dumps(payload).encode("utf-8")
+
+            captured_prompt = {}
+
+            def _fake_urlopen(req, timeout=0):
+                captured_prompt["body"] = _json.loads(req.data.decode("utf-8"))
+                return _FakeResp()
+
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                s_live, r_live = handle_api(self.conn, "POST", f"/api/v1/books/{bid}/query", {"query": "recap chapter 2"})
+
+            self.assertEqual(s_live, 200)
+            self.assertFalse(r_live["fallback_used"])
+            self.assertEqual(r_live["model_used"], "gemini-2.5-flash")
+            self.assertIn("re.split", r_live["answer_text"])
+            self.assertIn("Strings and Text", captured_prompt["body"]["contents"][0]["parts"][0]["text"])
+            self.assertEqual([n["chapter_num"] for n in r_live["revision_notes"]], [3])
+            self.assertEqual(set(r_live["recap_variations"].keys()), {"takeaways", "toolkit", "bridge"})
+            self.assertGreaterEqual(len(r_live["answer_links"]), 1)
+
+            # 2) Gemini timeout falls back cleanly to Chapter 2 (NOT Chapters 3 & 4)
+            with mock.patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
+                s_fb, r_fb = handle_api(self.conn, "POST", f"/api/v1/books/{bid}/query", {"query": "recap chapter 2"})
+
+            self.assertEqual(s_fb, 200)
+            self.assertTrue(r_fb["fallback_used"])
+            self.assertIn("Strings and Text", r_fb["answer_text"])
+            self.assertNotIn("Iterators and Generators", r_fb["answer_text"])
+            self.assertEqual([n["chapter_num"] for n in r_fb["revision_notes"]], [3])
+        finally:
+            if prev_fake is None:
+                os.environ.pop("FAKE_LLM", None)
+            else:
+                os.environ["FAKE_LLM"] = prev_fake
+            if prev_key is None:
+                os.environ.pop("GEMINI_API_KEY", None)
+            else:
+                os.environ["GEMINI_API_KEY"] = prev_key
+
 
 if __name__ == "__main__":
     unittest.main()

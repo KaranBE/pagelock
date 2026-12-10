@@ -14,7 +14,7 @@ RUN mkdir -p /app/instance/uploads && chown -R user:user /app
 USER user
 
 ENV PYTHONUNBUFFERED=1 \
-    FAKE_LLM=1 \
+    FAKE_LLM=0 \
     PORT=7860
 
 EXPOSE 7860

@@ -24,7 +24,7 @@ STOP_WORDS = {
 def classify_intent(query_text: str) -> str:
     """Classify reader request into one of the five PRD intent paths."""
     q = query_text.lower()
-    if any(k in q for k in ("catch me up", "recap", "summarize", "summary", "main points", "break", "remind me", "forgot", "before i read", "prior chapter")):
+    if any(k in q for k in ("catch me up", "recap", "summarize", "summary", "main points", "break", "remind me", "forgot", "before i read", "prior chapter", "revise", "review chapter")):
         return "catchup_break_delta"
     if any(k in q for k in ("listing", "code", "function", "snippet", "walk through", "walkthrough", "example")):
         return "code_walkthrough"
@@ -37,7 +37,7 @@ def classify_intent(query_text: str) -> str:
 
 def _resolve_requested_chapter(conn: sqlite3.Connection, book_id: int, query_text: str) -> sqlite3.Row | None:
     """Match an explicit 'chapter N' / 'ch. N' mention against book chapter titles or numbers."""
-    m = re.search(r"\b(?:chapter|ch\.?)\s*(\d+)\b", query_text, re.I)
+    m = re.search(r"\b(?:chapter|ch\.?|chap\.?)\s*(\d+)\b", query_text, re.I)
     if not m:
         return None
     req_num = int(m.group(1))
@@ -45,7 +45,7 @@ def _resolve_requested_chapter(conn: sqlite3.Connection, book_id: int, query_tex
         "SELECT chapter_num, title, progress_pct_start, progress_pct_end, static_summary FROM chapters WHERE book_id = ? ORDER BY chapter_num ASC",
         (book_id,),
     ).fetchall()
-    pat = re.compile(rf"\bchapter\s+{req_num}\b", re.I)
+    pat = re.compile(rf"\b(?:chapter|ch\.?)\s*{req_num}\b|^\s*{req_num}(?:\b|\.)", re.I)
     for row in all_chs:
         if pat.search(row["title"]):
             return row

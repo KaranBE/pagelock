@@ -763,34 +763,49 @@ document.querySelectorAll(".recap-style-btn").forEach(btn => {
 
 async function runQuery(text) {
   if (!activeBookId || !text.trim()) return;
-  const data = await api(`/api/v1/books/${activeBookId}/query`, {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({query: text, recap_style: activeRecapStyle})
-  });
-  lastQueryId = data.query_id;
-  lastCitations = data.citations || [];
-  lastAnswerLinks = data.answer_links || [];
-  lastRecapVariations = data.recap_variations || null;
-  lastRecapVariationLinks = data.recap_variation_links || null;
-  lastRevisionNotes = data.revision_notes || [];
-  revNotesExpanded = false;
-  quotesExpanded = false;
-  fullQuoteMode = false;
+  const askBtn = document.getElementById("askBtn");
+  const readAskBtn = document.getElementById("readAskBtn");
+  if (askBtn) { askBtn.disabled = true; askBtn.textContent = "Working..."; }
+  if (readAskBtn) { readAskBtn.disabled = true; readAskBtn.textContent = "Working..."; }
+  try {
+    const data = await api(`/api/v1/books/${activeBookId}/query`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({query: text, recap_style: activeRecapStyle})
+    });
+    lastQueryId = data.query_id;
+    lastCitations = data.citations || [];
+    lastAnswerLinks = data.answer_links || [];
+    lastRecapVariations = data.recap_variations || null;
+    lastRecapVariationLinks = data.recap_variation_links || null;
+    lastRevisionNotes = data.revision_notes || [];
+    revNotesExpanded = false;
+    quotesExpanded = false;
+    fullQuoteMode = false;
 
-  document.getElementById("answerSection").classList.remove("hidden");
-  const refused = data.insufficient_within_boundary;
-  document.getElementById("answerHeading").textContent = refused ? "Not covered up to your bookmark" : `Answer up to Ch. ${data.current_chapter} (${Math.round(data.current_pct)}%)`;
-  document.getElementById("statusDot").className = `w-2.5 h-2.5 rounded-full ${refused ? "bg-[#E57D5B]" : "bg-[#54B676]"}`;
-  renderAnswerBoxContent("answerBox", data.answer_text, refused ? [] : lastAnswerLinks, false);
-  document.getElementById("citeCount").textContent = String(lastCitations.length);
-  document.getElementById("safeFooterNote").innerHTML = `<iconify-icon icon="lucide:shield-check"></iconify-icon> ${refused ? "Kept upcoming chapters hidden" : "Only used chapters you've read"}`;
+    document.getElementById("answerSection").classList.remove("hidden");
+    const refused = data.insufficient_within_boundary;
+    document.getElementById("answerHeading").textContent = refused ? "Not covered up to your bookmark" : `Answer up to Ch. ${data.current_chapter} (${Math.round(data.current_pct)}%)`;
+    document.getElementById("statusDot").className = `w-2.5 h-2.5 rounded-full ${refused ? "bg-[#E57D5B]" : "bg-[#54B676]"}`;
+    renderAnswerBoxContent("answerBox", data.answer_text, refused ? [] : lastAnswerLinks, false);
+    document.getElementById("citeCount").textContent = String(lastCitations.length);
+    document.getElementById("safeFooterNote").innerHTML = `<iconify-icon icon="lucide:shield-check"></iconify-icon> ${refused ? "Kept upcoming chapters hidden" : "Only used chapters you've read"}`;
 
-  renderAnswerBoxContent("readAnswerBox", data.answer_text, refused ? [] : lastAnswerLinks, true);
-  document.getElementById("readBoundaryBadge").innerHTML = `<iconify-icon icon="lucide:shield-check"></iconify-icon> <span>${refused ? "Upcoming chapters stayed hidden" : "Spoiler-free up to " + Math.round(data.current_pct) + "%"}</span>`;
-  renderRecapStyleBar();
-  renderRevisionNotesDrawer();
-  renderQuotes();
+    renderAnswerBoxContent("readAnswerBox", data.answer_text, refused ? [] : lastAnswerLinks, true);
+    document.getElementById("readBoundaryBadge").innerHTML = `<iconify-icon icon="lucide:shield-check"></iconify-icon> <span>${refused ? "Upcoming chapters stayed hidden" : "Spoiler-free up to " + Math.round(data.current_pct) + "%"}</span>`;
+    renderRecapStyleBar();
+    renderRevisionNotesDrawer();
+    renderQuotes();
+  } catch (err) {
+    document.getElementById("answerSection").classList.remove("hidden");
+    document.getElementById("answerHeading").textContent = "Could not fetch answer";
+    document.getElementById("statusDot").className = "w-2.5 h-2.5 rounded-full bg-[#E57D5B]";
+    document.getElementById("answerBox").textContent = `Error: ${err.message}`;
+    document.getElementById("readAnswerBox").textContent = `Error: ${err.message}`;
+  } finally {
+    if (askBtn) { askBtn.disabled = false; askBtn.textContent = "Ask"; }
+    if (readAskBtn) { readAskBtn.disabled = false; readAskBtn.textContent = "Ask"; }
+  }
 }
 
 function setReaderMode(mode, hasPdf) {

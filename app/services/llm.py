@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -466,17 +467,81 @@ def _deterministic_synthesis(
     return out
 
 
-def _call_gemini(prompt: str, timeout_s: float = 2.5) -> tuple[str, str]:
-    """Call Gemini REST API with strict 2.5s timeout budget."""
-    api_key = os.environ["GEMINI_API_KEY"]
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+def _call_gemini(prompt: str, timeout_s: float = 8.0) -> tuple[str, str]:
+    """Call Gemini REST API cleanly with bounded output and non-thinking config on 2.5 models."""
+    api_key = os.environ["GEMINI_API_KEY"].strip()
+    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
+    gen_cfg: dict[str, Any] = {"temperature": 0.2, "maxOutputTokens": 240}
+    if "2.5" in model:
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+    body = json.dumps(
+        {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": gen_cfg,
+        }
+    ).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+    parts = data["candidates"][0]["content"]["parts"]
+    text = " ".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+    if not text:
+        raise ValueError("Empty Gemini response")
     return _trim_to_word_budget(text, 60), model
+
+
+def _build_gemini_context(retrieval: dict[str, Any], base_citations: list[dict[str, Any]]) -> tuple[str, str]:
+    """Build a compact bounded context (~10 chunks max) + target instruction for Gemini."""
+    target_ch = retrieval.get("target_chapter")
+    packs = retrieval.get("chapter_packs", [])
+    chunks = retrieval.get("chunks", [])
+
+    # Prioritize cited chunks, then evenly sampled prose/code chunks within budget.
+    seen_ids: set[int] = set()
+    selected: list[dict[str, Any]] = []
+    cited_ids = {int(c["chunk_id"]) for c in base_citations if c.get("chunk_id") is not None}
+    for c in chunks:
+        cid = int(c["id"])
+        if cid in cited_ids and cid not in seen_ids:
+            seen_ids.add(cid)
+            selected.append(c)
+
+    if len(selected) < 10 and chunks:
+        step = max(1, len(chunks) // 8)
+        for c in chunks[::step]:
+            cid = int(c["id"])
+            if cid not in seen_ids:
+                seen_ids.add(cid)
+                selected.append(c)
+            if len(selected) >= 10:
+                break
+
+    ctx_lines: list[str] = []
+    relevant_packs = [p for p in packs if target_ch is None or int(p["chapter_num"]) == int(target_ch)]
+    for p in relevant_packs[-4:]:
+        notes = p.get("revision_notes") or []
+        note_topics = "; ".join(n["topic"] for n in notes[:6])
+        summary_line = f"[Chapter Pack Ch. {p['chapter_num']} | {p['title']}] {p['static_summary']}"
+        if note_topics:
+            summary_line += f" Topics: {note_topics}."
+        ctx_lines.append(summary_line)
+
+    for c in selected[:10]:
+        snippet = re.sub(r"\s+", " ", c["text"]).strip()[:420]
+        ctx_lines.append(f"[Ch. {c['chapter_num']} | p.{c.get('page_num') or '?'} | {c['progress_pct_end']}%] {snippet}")
+
+    target_rule = ""
+    if target_ch is not None and relevant_packs:
+        t_title = relevant_packs[0]["title"]
+        target_rule = (
+            f" Focus specifically on '{t_title}' ([Ch. {target_ch}]). "
+            f"Format as concise '- ... [Ch. {target_ch}]' bullet points."
+        )
+    elif retrieval.get("intent") == "catchup_break_delta":
+        target_rule = " Format as concise '- ... [Ch. X]' bullet points."
+
+    return "\n".join(ctx_lines), target_rule
 
 
 def synthesize_answer(
@@ -487,53 +552,60 @@ def synthesize_answer(
     retrieval: dict[str, Any],
     recap_style: str = "takeaways",
 ) -> dict[str, Any]:
-    """Synthesize a <=60w cited answer or fall back cleanly to Static Chapter-Packs."""
+    """Synthesize a <=60w cited answer or fall back cleanly to deterministic bounded packs."""
     t0 = time.monotonic()
 
-    # Never invoke an LLM when boundary evidence is missing; issue deterministic refusal immediately.
-    if retrieval["insufficient_within_boundary"] or os.environ.get("FAKE_LLM", "1") == "1":
+    fake_env = os.environ.get("FAKE_LLM")
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    use_fake = retrieval["insufficient_within_boundary"] or (fake_env == "1") or not api_key
+    if use_fake:
         res = _deterministic_synthesis(query_text, current_chapter, current_pct, retrieval, recap_style=recap_style)
         res["latency_ms"] = int((time.monotonic() - t0) * 1000)
         return res
 
-    # Live API path when FAKE_LLM=0 and key provided.
-    if os.environ.get("GEMINI_API_KEY"):
-        context_block = "\n".join(
-            f"[Ch. {c['chapter_num']} | chunk#{c['id']} | {c['progress_pct_end']}%] {c['text']}"
-            for c in retrieval["chunks"]
-        )
-        prompt = (
-            f"You are a Kindle Technical Ebook Companion for '{book_title}'. Reader is at Ch. {current_chapter} ({current_pct}%).\n"
-            "STRICT RULES: Answer ONLY using BOUNDED_CONTEXT below. Never mention later chapters or external facts. "
-            "Output <= 60 words total, zero preamble, and cite [Ch. X] inline.\n\n"
-            f"BOUNDED_CONTEXT:\n{context_block}\n\nQUERY: {query_text}"
-        )
-        try:
-            ans, model_name = _call_gemini(prompt, timeout_s=2.5)
-            return {
-                "answer_text": ans,
-                "citations": [
-                    {"chunk_id": c["id"], "chapter_num": c["chapter_num"], "pct": c["progress_pct_end"], "text": c["text"]}
-                    for c in retrieval["chunks"][:3]
-                ],
-                "model_used": model_name,
-                "fallback_used": False,
-                "cost_usd": 0.0018,
-                "latency_ms": int((time.monotonic() - t0) * 1000),
-            }
-        except (urllib.error.URLError, TimeoutError, KeyError, IndexError):
-            # 2.5s timeout fallback -> Alt 1 Static Chapter-Pack
-            packs = retrieval["chapter_packs"][-2:]
-            fallback_text = "Static Chapter-Pack Fallback:\n" + "\n".join(f"- {p['static_summary']}" for p in packs)
-            return {
-                "answer_text": _trim_to_word_budget(fallback_text, 60),
-                "citations": [],
-                "model_used": "static-chapter-pack-fallback",
-                "fallback_used": True,
-                "cost_usd": 0.0,
-                "latency_ms": int((time.monotonic() - t0) * 1000),
-            }
+    # Always prepare bounded citations, jump links, recap variations & revision notes first.
+    base = _deterministic_synthesis(query_text, current_chapter, current_pct, retrieval, recap_style=recap_style)
+    context_block, target_rule = _build_gemini_context(retrieval, base.get("citations", []))
+    prompt = (
+        f"You are PageLock, a spoiler-free technical book companion for '{book_title}'. Reader is at Ch. {current_chapter} ({current_pct}%).\n"
+        "STRICT RULES: Answer ONLY using BOUNDED_CONTEXT below. Never mention later chapters or external facts. "
+        f"Output <= 60 words total, zero preamble, and cite [Ch. X] inline.{target_rule}\n\n"
+        f"BOUNDED_CONTEXT:\n{context_block}\n\nQUERY: {query_text}"
+    )
+    try:
+        ans, model_name = _call_gemini(prompt, timeout_s=8.0)
+        res = dict(base)
+        res["answer_text"] = ans
+        res["model_used"] = model_name
+        res["fallback_used"] = False
+        res["cost_usd"] = 0.0018
+        res["latency_ms"] = int((time.monotonic() - t0) * 1000)
 
-    res = _deterministic_synthesis(query_text, current_chapter, current_pct, retrieval)
-    res["latency_ms"] = int((time.monotonic() - t0) * 1000)
-    return res
+        bullet_cnt = sum(1 for ln in ans.splitlines() if ln.strip().startswith("- "))
+        if bullet_cnt > 0 and res.get("citations"):
+            refs = [
+                {"chunk_id": c["chunk_id"], "chapter_num": c["chapter_num"], "page_num": c.get("page_num")}
+                for c in res["citations"]
+            ]
+            links = list(res.get("answer_links") or refs)
+            while len(links) < bullet_cnt:
+                links.append(refs[len(links) % len(refs)])
+            res["answer_links"] = links[:bullet_cnt]
+
+        if "recap_variations" in res:
+            vars_copy = dict(res["recap_variations"])
+            vars_copy[recap_style] = ans
+            res["recap_variations"] = vars_copy
+            if "recap_variation_links" in res and "answer_links" in res:
+                var_links = dict(res["recap_variation_links"])
+                var_links[recap_style] = res["answer_links"]
+                res["recap_variation_links"] = var_links
+        return res
+    except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError, OSError, http.client.HTTPException):
+        # Clean timeout/API fallback -> preserves target chapter, citations, jump links & revision notes.
+        fallback_res = dict(base)
+        fallback_res["model_used"] = "static-chapter-pack-fallback"
+        fallback_res["fallback_used"] = True
+        fallback_res["cost_usd"] = 0.0
+        fallback_res["latency_ms"] = int((time.monotonic() - t0) * 1000)
+        return fallback_res
