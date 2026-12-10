@@ -1,3 +1,13 @@
+---
+title: PageLock
+emoji: 📖
+colorFrom: yellow
+colorTo: gray
+sdk: docker
+app_port: 7860
+short_description: Spoiler-free technical ebook companion
+---
+
 # Kindle Technical Ebook Companion (Prototype — Module 3 Deliverable)
 
 Local-first, zero-spoiler reading sidecar for **DRM-free technical ebooks** (O'Reilly, Manning, Pragmatic Programmers, Leanpub, searchable PDFs) read via Kindle for Mac.
