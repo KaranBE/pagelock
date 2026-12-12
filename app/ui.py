@@ -89,6 +89,32 @@ HTML_PAGE = """<!DOCTYPE html>
     .sc-shelf-item.is-active { border-color: var(--coral); background: #FEF9F3; }
     .sc-modal-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(24,26,30,.42); backdrop-filter: blur(5px); display: flex; align-items: center; justify-content: center; padding: 20px; }
     .sc-modal { width: 100%; max-width: 410px; background: #fff; border-radius: 26px; padding: 26px; border: 1px solid #EDE8E0; box-shadow: 0 24px 60px rgba(30,34,40,.22); }
+
+    /* Focus-visible rings, reduced motion, Chapter Tabs, and Focus Mode (/ui-skills) */
+    button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #2563EB; outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) {
+      .spring, .sc-progress-fill, details.sc-ch-item, .sc-ch-tab { transition: none !important; transform: none !important; }
+    }
+    .sc-ch-tabs-wrap { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; background: #fff; border: 1px solid rgba(226,222,214,.9); border-radius: 20px; padding: 7px 10px; box-shadow: 0 1px 3px 0 rgba(0,0,0,.04); }
+    .sc-ch-tabs { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: thin; flex: 1; padding: 2px; }
+    .sc-ch-tab { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #ECE7DF; border-radius: 999px; background: #FAF8F5; color: #4B4F55; padding: 6px 12px; font-size: 11.5px; font-weight: 600; white-space: nowrap; transition: all .15s ease-out; cursor: pointer; }
+    .sc-ch-tab:hover { background: #F1EDE5; border-color: #DFD8CC; }
+    .sc-ch-tab[aria-selected="true"] { background: #30343B; color: #fff; border-color: #30343B; font-weight: 700; box-shadow: 0 2px 6px rgba(48,52,59,.18); }
+    .sc-ch-tab.is-locked { opacity: .68; }
+    .sc-ch-step-btn { border: 1px solid #E8E3DA; border-radius: 999px; background: #FAF8F5; color: #30343B; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; font-weight: 700; cursor: pointer; transition: background .15s ease-out; }
+    .sc-ch-step-btn:hover { background: #EFECE5; }
+    .sc-focus-bar { display: none; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: rgba(255,255,255,.94); backdrop-filter: blur(10px); border: 1px solid #E9E4DC; border-radius: 20px; padding: 10px 16px; margin-bottom: 14px; box-shadow: 0 4px 16px rgba(48,52,59,.07); position: sticky; top: 12px; z-index: 25; }
+    body.is-focus-mode { background: #FAF8F4; }
+    body.is-focus-mode header.sc-header,
+    body.is-focus-mode #readerMetaCard,
+    body.is-focus-mode #readerSidecar,
+    body.is-focus-mode #readerResumeBanner { display: none !important; }
+    body.is-focus-mode #focusBar { display: flex; }
+    body.is-focus-mode #viewRead { max-width: 960px !important; padding-top: 16px; padding-bottom: 28px; }
+    body.is-focus-mode #readerGrid { grid-template-columns: 1fr !important; }
+    body.is-focus-mode #pdfScrollBox,
+    body.is-focus-mode #readerContent { height: calc(100vh - 210px); max-height: calc(100vh - 210px); }
+    body.is-focus-mode #readerContent p.text-sm { font-size: 16px; line-height: 1.75; }
   </style>
 </head>
 <body>
@@ -318,27 +344,56 @@ HTML_PAGE = """<!DOCTYPE html>
         <span id="readerResumeBannerText">Resumed your last read book</span>
         <button id="dismissResumeBannerBtn" type="button" class="text-[#2F7A4A] hover:text-[#1D5130] border-0 bg-transparent font-bold">Dismiss</button>
       </div>
-      <div class="sc-card-warm soft-shadow mb-6 flex flex-wrap items-center justify-between gap-4">
+      <div id="focusBar" class="sc-focus-bar" role="region" aria-label="Focus mode controls">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="rounded-full bg-[#FEF9F3] border border-[#F2D5C2] text-[#C65A38] px-2.5 py-0.5 text-[10.5px] font-bold">Focus Mode</span>
+          <span id="focusBookLabel" class="archivo text-sm font-bold text-[#30343B] truncate max-w-[260px]">Book</span>
+          <span id="focusChapterLabel" class="text-xs font-semibold text-[#6B6E72] truncate max-w-[220px]">Ch. 1</span>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <button id="focusPrevChBtn" type="button" class="sc-ch-step-btn" title="Previous chapter" aria-label="Previous chapter"><iconify-icon icon="lucide:chevron-left"></iconify-icon></button>
+          <button id="focusNextChBtn" type="button" class="sc-ch-step-btn" title="Next chapter" aria-label="Next chapter"><iconify-icon icon="lucide:chevron-right"></iconify-icon></button>
+          <button id="focusBookmarkBtn" type="button" class="spring rounded-full bg-[#FEF4EC] text-[#C65A38] border border-[#F5D6C3] px-3 py-1.5 font-bold">Bookmark</button>
+          <button id="exitFocusModeBtn" type="button" class="spring rounded-full bg-[#30343B] text-white px-3.5 py-1.5 font-bold border-0">Exit Focus (Esc)</button>
+        </div>
+      </div>
+
+      <div id="readerMetaCard" class="sc-card-warm soft-shadow mb-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div class="flex items-center gap-2">
             <p class="text-[11px] font-bold uppercase tracking-[.16em] text-[#A69A8A] m-0">Your book</p>
             <span id="readerCategoryBadge" class="rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-bold text-[#A69A8A] border border-[#E9E2D8]">General</span>
           </div>
           <h2 id="readerBookTitle" class="archivo text-xl font-bold mt-1 mb-0">Loading book...</h2>
-          <p id="resumeStatusBadge" class="text-xs text-[#398254] font-semibold mt-1 mb-0">Saved bookmark: Ch. 1 · Page 1</p>
+          <p id="resumeStatusBadge" class="text-xs text-[#398254] font-semibold mt-1 mb-0" aria-live="polite">Saved bookmark: Ch. 1 · Page 1</p>
         </div>
         <div class="flex flex-wrap items-center gap-2 text-xs">
           <div class="flex items-center gap-1 bg-white p-1 rounded-full border border-[#E5E1DB]">
             <button id="modePdfBtn" class="spring rounded-full px-3.5 py-1.5 font-semibold hidden">PDF View</button>
             <button id="modeTextBtn" class="spring rounded-full bg-[#30343B] text-white px-3.5 py-1.5 font-semibold">Clean Text</button>
           </div>
+          <button id="focusModeBtn" type="button" aria-pressed="false" class="spring rounded-full bg-white border border-[#E5E1DB] hover:border-[#30343B] text-[#30343B] px-3.5 py-2 font-bold inline-flex items-center gap-1.5">
+            <iconify-icon icon="lucide:maximize-2"></iconify-icon>
+            <span>Focus Mode</span>
+          </button>
           <button id="jumpSavedBtn" class="spring sc-btn-coral py-2">
             <iconify-icon icon="lucide:bookmark"></iconify-icon> Go to Bookmark
           </button>
         </div>
       </div>
 
-      <div class="sc-grid sc-grid-read">
+      <!-- Horizontal Chapter Switcher Tabs -->
+      <div id="readerChapterTabsWrap" class="sc-ch-tabs-wrap">
+        <button id="prevChapterTabBtn" type="button" class="sc-ch-step-btn" title="Previous chapter" aria-label="Previous chapter">
+          <iconify-icon icon="lucide:chevron-left"></iconify-icon>
+        </button>
+        <div id="readerChapterTabs" role="tablist" aria-label="Book chapters" class="sc-ch-tabs"></div>
+        <button id="nextChapterTabBtn" type="button" class="sc-ch-step-btn" title="Next chapter" aria-label="Next chapter">
+          <iconify-icon icon="lucide:chevron-right"></iconify-icon>
+        </button>
+      </div>
+
+      <div id="readerGrid" class="sc-grid sc-grid-read">
         <!-- Left Reader Pane -->
         <div>
           <div id="pdfReaderPane" class="sc-card soft-shadow hidden">
@@ -381,7 +436,7 @@ HTML_PAGE = """<!DOCTYPE html>
         </div>
 
         <!-- Right Companion Sidecar -->
-        <aside>
+        <aside id="readerSidecar">
           <div class="lg:sticky lg:top-[96px] sc-card-dark soft-shadow">
             <div class="flex items-center justify-between">
               <span class="text-xs uppercase tracking-[.16em] text-[#B8C0C8] font-bold">Reading Companion</span>
@@ -460,6 +515,8 @@ let quotesExpanded = false;
 let fullQuoteMode = false;
 
 let readerMode = "text";
+let focusModeActive = false;
+let activeReaderChapterKey = "1";
 let savedBookmarkId = null;
 let savedPageNum = 1;
 let readerTotalPages = 0;
@@ -479,7 +536,24 @@ async function api(url, opts = {}) {
   return data;
 }
 
-function switchView(viewId) {
+function toggleFocusMode(forceState = null) {
+  focusModeActive = forceState === null ? !focusModeActive : Boolean(forceState);
+  document.body.classList.toggle("is-focus-mode", focusModeActive);
+  const btn = document.getElementById("focusModeBtn");
+  if (btn) {
+    btn.setAttribute("aria-pressed", focusModeActive ? "true" : "false");
+    btn.innerHTML = focusModeActive
+      ? `<iconify-icon icon="lucide:minimize-2"></iconify-icon><span>Exit Focus</span>`
+      : `<iconify-icon icon="lucide:maximize-2"></iconify-icon><span>Focus Mode</span>`;
+  }
+  const fBtn = document.getElementById("focusBookmarkBtn");
+  if (fBtn) {
+    fBtn.textContent = readerMode === "pdf" ? `Bookmark p. ${document.getElementById("pdfPageInput").value || 1}` : "Go to Bookmark";
+  }
+}
+
+async function switchView(viewId) {
+  if (viewId !== "viewRead" && focusModeActive) toggleFocusMode(false);
   ["viewWorkspace", "viewRead"].forEach(id => document.getElementById(id).classList.add("hidden"));
   document.getElementById(viewId).classList.remove("hidden");
   document.getElementById("navWorkspace").classList.toggle("is-active", viewId === "viewWorkspace");
@@ -1080,11 +1154,14 @@ function syncPdfButtonState(currentPage) {
   const p = Number(currentPage || document.getElementById("pdfPageInput").value || 1);
   const pill = document.getElementById("pdfBtnPageNum");
   const btn = document.getElementById("savePdfPageBtn");
+  const fBtn = document.getElementById("focusBookmarkBtn");
   if (pill) pill.textContent = `(p. ${p})`;
+  if (fBtn && readerMode === "pdf") fBtn.textContent = `Bookmark p. ${p}`;
   if (btn) {
     const isAlreadySaved = Number(p) === Number(savedPageNum);
     btn.style.background = isAlreadySaved ? "#2F7A4A" : "#30343B";
   }
+  if (readerMode === "pdf") syncChapterTabFromPdfPage(p);
 }
 
 function updatePdfBookmarkHighlight() {
@@ -1320,6 +1397,101 @@ function renderReaderChunks(filterCh = "current") {
   container.innerHTML = parts.join("") || '<p class="text-xs text-[#88877F]">No passages in this chapter.</p>';
 }
 
+function getChapterStartPage(chNum) {
+  const chChunks = readerChunksCache.filter(c => Number(c.chapter_num) === Number(chNum));
+  const withPage = chChunks.find(c => Number(c.page_num || 0) > 0);
+  if (withPage) return Number(withPage.page_num);
+  const ch = readerChaptersCache.find(c => Number(c.chapter_num) === Number(chNum));
+  if (ch && readerTotalPages > 0) {
+    return Math.max(1, Math.min(readerTotalPages, Math.round((Number(ch.progress_pct_start || 0) / 100) * readerTotalPages) || 1));
+  }
+  return 1;
+}
+
+function updateChapterTabSelection(tabKey, scrollTab = true) {
+  activeReaderChapterKey = String(tabKey);
+  const host = document.getElementById("readerChapterTabs");
+  if (!host) return;
+  let activeTitle = `Ch. ${tabKey}`;
+  host.querySelectorAll(".sc-ch-tab").forEach(btn => {
+    const isSel = btn.dataset.ch === activeReaderChapterKey;
+    btn.setAttribute("aria-selected", isSel ? "true" : "false");
+    btn.tabIndex = isSel ? 0 : -1;
+    if (isSel) {
+      activeTitle = btn.dataset.label || btn.textContent;
+      if (scrollTab) btn.scrollIntoView({behavior: "smooth", inline: "center", block: "nearest"});
+    }
+  });
+  const fLbl = document.getElementById("focusChapterLabel");
+  if (fLbl) fLbl.textContent = activeTitle;
+}
+
+function syncChapterTabFromPdfPage(pageNum) {
+  if (!readerChaptersCache.length) return;
+  const p = Number(pageNum || 1);
+  let matchedCh = null;
+  for (let i = 0; i < readerChunksCache.length; i++) {
+    const c = readerChunksCache[i];
+    if (c.page_num && Number(c.page_num) <= p) matchedCh = Number(c.chapter_num);
+    else if (c.page_num && Number(c.page_num) > p) break;
+  }
+  if (!matchedCh && readerTotalPages > 0) {
+    const pct = (p / readerTotalPages) * 100;
+    const chObj = [...readerChaptersCache].reverse().find(c => Number(c.progress_pct_start) <= pct);
+    matchedCh = chObj ? Number(chObj.chapter_num) : Number(readerChaptersCache[0].chapter_num);
+  }
+  if (matchedCh && String(matchedCh) !== activeReaderChapterKey) {
+    updateChapterTabSelection(String(matchedCh), false);
+  }
+}
+
+function renderReaderChapterTabs(selectedKey) {
+  const host = document.getElementById("readerChapterTabs");
+  if (!host) return;
+  const items = [];
+  if (readerMode === "text" && readerChunksCache.length <= 250) {
+    items.push({key: "all", label: "All Chapters", title: "All Chapters", locked: false});
+  }
+  readerChaptersCache.forEach(c => {
+    items.push({
+      key: String(c.chapter_num),
+      label: shortChapterLabel(c),
+      title: c.title,
+      locked: Boolean(c.locked)
+    });
+  });
+  activeReaderChapterKey = String(selectedKey || (items[0] ? items[0].key : "1"));
+  host.innerHTML = items.map(it => {
+    const sel = it.key === activeReaderChapterKey;
+    return `<button type="button" role="tab" aria-selected="${sel ? "true" : "false"}" tabindex="${sel ? "0" : "-1"}" data-ch="${escapeHtml(it.key)}" data-label="${escapeHtml(it.label)}" title="${escapeHtml(it.title)}" onclick="selectReaderChapterTab('${escapeHtml(it.key)}')" class="sc-ch-tab ${it.locked ? "is-locked" : ""}">${escapeHtml(it.label)}</button>`;
+  }).join("");
+  updateChapterTabSelection(activeReaderChapterKey, false);
+}
+
+function selectReaderChapterTab(tabKey) {
+  const key = String(tabKey);
+  updateChapterTabSelection(key, true);
+  if (readerMode === "pdf") {
+    if (key === "all") return;
+    const page = getChapterStartPage(Number(key));
+    goToPdfPage(page, true);
+    return;
+  }
+  const chFilter = document.getElementById("readerChapterFilter");
+  if (chFilter) chFilter.value = key;
+  renderReaderChunks(key);
+  const rc = document.getElementById("readerContent");
+  if (rc) rc.scrollTop = 0;
+}
+
+function stepReaderChapter(delta) {
+  const tabs = Array.from(document.querySelectorAll("#readerChapterTabs .sc-ch-tab"));
+  if (!tabs.length) return;
+  const idx = tabs.findIndex(t => t.dataset.ch === activeReaderChapterKey);
+  const nextIdx = Math.max(0, Math.min(tabs.length - 1, (idx < 0 ? 0 : idx) + delta));
+  selectReaderChapterTab(tabs[nextIdx].dataset.ch);
+}
+
 async function loadReaderView(autoJump = false) {
   if (!activeBookId) return;
   const data = await api(`/api/v1/books/${activeBookId}/read`);
@@ -1333,6 +1505,7 @@ async function loadReaderView(autoJump = false) {
   const pct = Math.round(prog.current_pct || 0);
 
   document.getElementById("readerBookTitle").textContent = b.title;
+  document.getElementById("focusBookLabel").textContent = b.title;
   document.getElementById("readerCategoryBadge").textContent = b.category || "General";
   document.getElementById("readerLockPct").textContent = `${pct}%`;
   const pageText = readerTotalPages ? ` · Page ${savedPageNum} of ${readerTotalPages}` : "";
@@ -1363,6 +1536,7 @@ async function loadReaderView(autoJump = false) {
     if (Number(c.chapter_num) === Number(prog.current_chapter)) opt.selected = true;
     chFilter.appendChild(opt);
   });
+  let initialTabKey = String(prog.current_chapter || 1);
   if (readerChunksCache.length <= 250) {
     const allOpt = document.createElement("option");
     allOpt.value = "all";
@@ -1370,9 +1544,11 @@ async function loadReaderView(autoJump = false) {
     chFilter.appendChild(allOpt);
     chFilter.value = "all";
     renderReaderChunks("all");
+    if (readerMode === "text") initialTabKey = "all";
   } else {
     renderReaderChunks(prog.current_chapter);
   }
+  renderReaderChapterTabs(initialTabKey);
   if (autoJump && readerMode === "text") setTimeout(jumpToSavedPosition, 60);
 }
 
@@ -1539,7 +1715,32 @@ document.getElementById("bookSelect").onchange = e => {
 };
 
 document.getElementById("chapterSelect").onchange = e => setProgress(e.target.value, "pill");
-document.getElementById("readerChapterFilter").onchange = e => renderReaderChunks(e.target.value);
+document.getElementById("readerChapterFilter").onchange = e => selectReaderChapterTab(e.target.value);
+document.getElementById("prevChapterTabBtn").onclick = () => stepReaderChapter(-1);
+document.getElementById("nextChapterTabBtn").onclick = () => stepReaderChapter(1);
+document.getElementById("focusPrevChBtn").onclick = () => stepReaderChapter(-1);
+document.getElementById("focusNextChBtn").onclick = () => stepReaderChapter(1);
+document.getElementById("focusModeBtn").onclick = () => toggleFocusMode();
+document.getElementById("exitFocusModeBtn").onclick = () => toggleFocusMode(false);
+document.getElementById("focusBookmarkBtn").onclick = () => {
+  if (readerMode === "pdf") bookmarkPdfPage(document.getElementById("pdfPageInput").value);
+  else jumpToSavedPosition();
+};
+document.getElementById("readerChapterTabs").addEventListener("keydown", e => {
+  const tabs = Array.from(document.querySelectorAll("#readerChapterTabs .sc-ch-tab"));
+  const idx = tabs.indexOf(document.activeElement);
+  if (idx < 0) return;
+  if (e.key === "ArrowRight") { e.preventDefault(); const n = tabs[Math.min(tabs.length - 1, idx + 1)]; n.focus(); selectReaderChapterTab(n.dataset.ch); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); const n = tabs[Math.max(0, idx - 1)]; n.focus(); selectReaderChapterTab(n.dataset.ch); }
+  else if (e.key === "Home") { e.preventDefault(); tabs[0].focus(); selectReaderChapterTab(tabs[0].dataset.ch); }
+  else if (e.key === "End") { e.preventDefault(); const n = tabs[tabs.length - 1]; n.focus(); selectReaderChapterTab(n.dataset.ch); }
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    if (!document.getElementById("authModal").classList.contains("hidden")) closeAuthModal();
+    else if (focusModeActive) toggleFocusMode(false);
+  }
+});
 document.getElementById("pctSlider").oninput = e => { document.getElementById("pctValue").textContent = `${e.target.value}%`; };
 document.getElementById("pctSlider").onchange = e => setProgress(e.target.value, "slider");
 
@@ -1577,8 +1778,8 @@ async function sendFeedback(flagType) {
   });
 }
 
-document.getElementById("modePdfBtn").onclick = () => { setReaderMode("pdf", true); jumpToSavedPosition(); };
-document.getElementById("modeTextBtn").onclick = () => { setReaderMode("text", readerTotalPages > 0); jumpToSavedPosition(); };
+document.getElementById("modePdfBtn").onclick = () => { setReaderMode("pdf", true); renderReaderChapterTabs(activeReaderChapterKey === "all" ? "1" : activeReaderChapterKey); jumpToSavedPosition(); };
+document.getElementById("modeTextBtn").onclick = () => { setReaderMode("text", readerTotalPages > 0); renderReaderChapterTabs(activeReaderChapterKey); jumpToSavedPosition(); };
 document.getElementById("jumpSavedBtn").onclick = () => jumpToSavedPosition();
 document.getElementById("prevPdfPageBtn").onclick = () => {
   const inp = document.getElementById("pdfPageInput");

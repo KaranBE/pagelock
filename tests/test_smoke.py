@@ -163,6 +163,10 @@ class KindleCompanionSmokeTests(unittest.TestCase):
             "Bookmark This Page",
             "My books by category",
             "Sign in",
+            "Focus Mode",
+            'role="tablist"',
+            "readerChapterTabs",
+            "Exit Focus (Esc)",
             "pdfReaderPane",
             "/api/v1/books",
         ):
