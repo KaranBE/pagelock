@@ -165,6 +165,8 @@ class KindleCompanionSmokeTests(unittest.TestCase):
             "Sign in",
             "Focus Mode",
             'role="tablist"',
+            "wsChapterTabs",
+            "wsChapterPanel",
             "readerChapterTabs",
             "Exit Focus (Esc)",
             "pdfReaderPane",

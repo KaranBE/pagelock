@@ -41,13 +41,13 @@ HTML_PAGE = """<!DOCTYPE html>
     .sc-nav { display: flex; align-items: center; gap: 6px; background: #EFECE7; padding: 4px; border-radius: 999px; }
     .sc-nav button { border: 0; border-radius: 999px; padding: 7px 16px; font-size: 12px; font-weight: 700; background: transparent; color: #6B6E72; }
     .sc-nav button.is-active { background: #fff; color: var(--ink); box-shadow: 0 2px 8px rgba(0,0,0,.06); }
-    .sc-main { max-width: 1240px; margin: 0 auto; padding: 26px 24px; }
-    .sc-grid { display: grid; grid-template-columns: 1fr; gap: 24px; align-items: start; }
-    @media (min-width: 1024px) { .sc-grid { grid-template-columns: 350px 1fr; } .sc-grid-read { grid-template-columns: 1fr 360px; } }
-    .sc-card { background: var(--card); border-radius: 26px; padding: 22px; border: 1px solid #F0ECE6; }
-    .sc-card-warm { background: var(--warm); border-radius: 26px; padding: 22px; border: 1px solid #F2E7D8; }
-    .sc-card-dark { background: var(--ink); color: #fff; border-radius: 26px; padding: 22px; }
-    .sc-stack { display: flex; flex-direction: column; gap: 18px; }
+    .sc-main { max-width: 1240px; margin: 0 auto; padding: 18px 24px; }
+    .sc-grid { display: grid; grid-template-columns: 1fr; gap: 20px; align-items: start; }
+    @media (min-width: 1024px) { .sc-grid { grid-template-columns: 340px 1fr; } .sc-grid-read { grid-template-columns: 1fr 360px; } }
+    .sc-card { background: var(--card); border-radius: 24px; padding: 18px 20px; border: 1px solid #F0ECE6; }
+    .sc-card-warm { background: var(--warm); border-radius: 24px; padding: 18px 20px; border: 1px solid #F2E7D8; }
+    .sc-card-dark { background: var(--ink); color: #fff; border-radius: 24px; padding: 20px; }
+    .sc-stack { display: flex; flex-direction: column; gap: 14px; }
     .sc-btn-dark { border: 0; border-radius: 999px; background: var(--ink); color: #fff; padding: 11px 18px; font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
     .sc-btn-coral { border: 0; border-radius: 999px; background: var(--coral); color: #fff; padding: 11px 18px; font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
     .sc-pill-row { display: flex; flex-wrap: wrap; gap: 7px; max-height: 118px; overflow-y: auto; padding: 2px 2px 4px 0; }
@@ -159,7 +159,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     <!-- View 1: Catch-Up & Q&A -->
     <main id="viewWorkspace" class="sc-main">
-      <div id="guestSyncBanner" class="mb-5 rounded-2xl bg-[#FEF9F3] border border-[#F2E7D8] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div id="guestSyncBanner" class="mb-3.5 rounded-2xl bg-[#FEF9F3] border border-[#F2E7D8] px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex items-center gap-2.5 text-[#5A5E65]">
           <iconify-icon icon="lucide:bookmark-check" class="text-[#E57D5B] text-base shrink-0"></iconify-icon>
           <span><strong>Sign in</strong> to organize books by category and automatically resume your last read book next time.</span>
@@ -228,66 +228,47 @@ HTML_PAGE = """<!DOCTYPE html>
           </section>
         </aside>
 
-        <!-- Right Stage: Reading Boundary + Catch-Up & Questions -->
+        <!-- Right Stage: Ask First (No Scroll) + Tab-Wise Chapter Notes -->
         <section class="sc-stack">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p class="text-xs uppercase tracking-[.17em] text-[#A19E98] font-bold m-0">Pick up right where you left off</p>
-              <h1 class="archivo text-3xl font-bold tracking-tight mt-1 mb-0">Catch up without spoilers.</h1>
+              <p class="text-[11px] uppercase tracking-[.17em] text-[#A19E98] font-bold m-0">Pick up right where you left off</p>
+              <h1 class="archivo text-2xl lg:text-3xl font-bold tracking-tight mt-0.5 mb-0">Catch up without spoilers.</h1>
             </div>
             <button id="catchupBtn" class="spring sc-btn-dark shadow-sm">
               <iconify-icon icon="lucide:sparkles"></iconify-icon> Quick Recap So Far
             </button>
           </div>
 
+          <!-- Always visible above the fold: Ask + Progress Lock -->
           <section class="sc-card soft-shadow">
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <span class="text-xs font-bold text-[#6B6E72]">Chapter contents &amp; revision notes</span>
-              <div class="flex items-center gap-2">
-                <select id="chapterSelect" aria-label="Jump to chapter" class="sc-select text-[11px] py-1 px-2.5"></select>
-                <button id="toggleAllChBtn" type="button" class="text-xs font-semibold text-[#E57D5B] hover:text-[#C65A38]">Expand read</button>
-                <button id="toggleTocDrawerBtn" class="text-xs font-semibold text-[#A69A8A] hover:text-[#30343B]">Adjust chapters</button>
+            <div class="rounded-[20px] bg-[#FEF9F3] p-4 border border-[#F2E7D8]">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label for="queryInput" class="text-sm font-bold">Ask anything from the chapters you've read</label>
+                <span class="text-[11px] font-semibold text-[#88877F]">Uses chapters up to your bookmark</span>
               </div>
-            </div>
-            <div id="chapterAccordion" class="sc-accordion"></div>
-
-            <div class="mt-4 flex items-center gap-4">
-              <span class="text-xs font-bold w-8">0%</span>
-              <input id="pctSlider" aria-label="Reading progress" type="range" min="0" max="100" step="1" value="32" class="w-full">
-              <span id="pctValue" class="archivo text-xl font-bold text-[#E57D5B] w-14 text-right">32%</span>
-            </div>
-
-            <!-- Collapsible Chapter Boundary Drawer -->
-            <div id="tocDrawer" class="mt-4 rounded-2xl bg-[#FCFBF9] border border-[#EEEAE4] p-4 hidden">
-              <p class="text-xs font-semibold text-[#6B6E72] mb-3">Match chapter end percentages if your edition differs:</p>
-              <div class="overflow-x-auto max-h-56 overflow-y-auto">
-                <table class="w-full text-xs text-left">
-                  <thead>
-                    <tr class="border-b border-[#EEEAE4] text-[#8F918F]">
-                      <th class="py-2 pr-2">Ch</th>
-                      <th class="py-2 pr-2">Title</th>
-                      <th class="py-2">End %</th>
-                    </tr>
-                  </thead>
-                  <tbody id="tocBody"></tbody>
-                </table>
-              </div>
-            </div>
-
-            <div class="mt-5 rounded-[22px] bg-[#FEF9F3] p-5 border border-[#F2E7D8]">
-              <label for="queryInput" class="text-sm font-bold block">Ask anything from the chapters you've read</label>
               <div class="sc-search-bar">
                 <iconify-icon icon="lucide:search" class="text-[#E57D5B] text-lg shrink-0"></iconify-icon>
-                <input id="queryInput" type="text" placeholder="e.g. Explain how deque or unpacking works so far...">
+                <input id="queryInput" type="text" placeholder="e.g. Recap chapter 2, or explain a concept so far...">
                 <button id="askBtn" class="spring rounded-full bg-[#E57D5B] text-white w-9 h-9 flex items-center justify-center shrink-0 border-0">
                   <iconify-icon icon="lucide:arrow-up"></iconify-icon>
                 </button>
               </div>
-              <div class="flex flex-wrap gap-2 mt-3">
-                <button id="quickRecapBtn" class="spring sc-chip quick-q" data-q="Recap prior chapter">Recap prior chapter</button>
-                <button id="quickConceptBtn" class="spring sc-chip quick-q" data-q="Find an earlier concept">Find an earlier concept</button>
-                <button id="quickCodeBtn" class="spring sc-chip quick-q" data-q="Explain code example">Explain code example</button>
+              <div class="flex flex-wrap items-center justify-between gap-2 mt-2.5">
+                <div class="flex flex-wrap gap-2">
+                  <button id="quickRecapBtn" class="spring sc-chip quick-q" data-q="Recap prior chapter">Recap prior chapter</button>
+                  <button id="quickConceptBtn" class="spring sc-chip quick-q" data-q="Find an earlier concept">Find an earlier concept</button>
+                  <button id="quickCodeBtn" class="spring sc-chip quick-q" data-q="Explain code example">Explain code example</button>
+                </div>
               </div>
+            </div>
+
+            <div class="mt-3.5 flex flex-wrap items-center gap-3">
+              <span class="text-[11px] font-bold text-[#6B6E72]">Progress</span>
+              <span class="text-xs font-bold w-7">0%</span>
+              <input id="pctSlider" aria-label="Reading progress" type="range" min="0" max="100" step="1" value="32" class="flex-1 min-w-[140px]">
+              <span id="pctValue" class="archivo text-lg font-bold text-[#E57D5B] w-12 text-right">32%</span>
+              <select id="chapterSelect" aria-label="Jump to chapter" class="sc-select text-[11px] py-1 px-2.5"></select>
             </div>
           </section>
 
@@ -333,6 +314,39 @@ HTML_PAGE = """<!DOCTYPE html>
 
             <div id="revisionNotesDrawer" class="mt-4 space-y-2 hidden"></div>
             <div id="evidenceDrawer" class="mt-4 space-y-2.5 hidden"></div>
+          </section>
+
+          <!-- Tab-Wise Chapter Contents & Revision Notes -->
+          <section class="sc-card soft-shadow">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <span class="text-xs font-bold text-[#6B6E72]">Chapter contents &amp; revision notes</span>
+              <button id="toggleTocDrawerBtn" type="button" class="text-xs font-semibold text-[#A69A8A] hover:text-[#30343B]">Adjust chapters</button>
+            </div>
+
+            <div class="flex items-center gap-2 mb-3">
+              <button id="wsPrevChBtn" type="button" class="sc-ch-step-btn" title="Previous chapter" aria-label="Previous chapter"><iconify-icon icon="lucide:chevron-left"></iconify-icon></button>
+              <div id="wsChapterTabs" role="tablist" aria-label="Workspace chapters" class="sc-ch-tabs"></div>
+              <button id="wsNextChBtn" type="button" class="sc-ch-step-btn" title="Next chapter" aria-label="Next chapter"><iconify-icon icon="lucide:chevron-right"></iconify-icon></button>
+            </div>
+
+            <div id="wsChapterPanel" role="tabpanel" class="rounded-2xl border border-[#EDE8E0] bg-[#FCFBF9] overflow-hidden"></div>
+
+            <!-- Collapsible Chapter Boundary Drawer -->
+            <div id="tocDrawer" class="mt-4 rounded-2xl bg-[#FCFBF9] border border-[#EEEAE4] p-4 hidden">
+              <p class="text-xs font-semibold text-[#6B6E72] mb-3">Match chapter end percentages if your edition differs:</p>
+              <div class="overflow-x-auto max-h-56 overflow-y-auto">
+                <table class="w-full text-xs text-left">
+                  <thead>
+                    <tr class="border-b border-[#EEEAE4] text-[#8F918F]">
+                      <th class="py-2 pr-2">Ch</th>
+                      <th class="py-2 pr-2">Title</th>
+                      <th class="py-2">End %</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tocBody"></tbody>
+                </table>
+              </div>
+            </div>
           </section>
         </section>
       </div>
@@ -517,6 +531,7 @@ let fullQuoteMode = false;
 let readerMode = "text";
 let focusModeActive = false;
 let activeReaderChapterKey = "1";
+let wsActiveTabChapter = null;
 let savedBookmarkId = null;
 let savedPageNum = 1;
 let readerTotalPages = 0;
@@ -680,6 +695,7 @@ function renderLibraryShelf() {
 
 async function selectBook(bookId, openReader = false) {
   activeBookId = Number(bookId);
+  wsActiveTabChapter = null;
   lastReadBookId = activeBookId;
   localStorage.setItem("activeBookId", String(activeBookId));
   const sel = document.getElementById("bookSelect");
@@ -738,7 +754,8 @@ async function loadBooks(selectId = null) {
     document.getElementById("cardPctText").textContent = "0%";
     document.getElementById("cardProgressBar").style.width = "0%";
     document.getElementById("cardResumeNote").textContent = "Upload a book to track progress & build revision notes";
-    document.getElementById("chapterAccordion").innerHTML = `<div class="rounded-2xl bg-[#FCFBF9] border border-[#EEEAE4] p-4 text-xs text-[#77756E]">Add a PDF, EPUB, or Markdown book on the left to generate chapter revision notes and read spoiler-free.</div>`;
+    document.getElementById("wsChapterTabs").innerHTML = "";
+    document.getElementById("wsChapterPanel").innerHTML = `<div class="p-4 text-xs text-[#77756E]">Add a PDF, EPUB, or Markdown book on the left to generate chapter revision notes and read spoiler-free.</div>`;
     document.getElementById("chapterSelect").innerHTML = "";
     document.getElementById("tocBody").innerHTML = "";
   }
@@ -789,60 +806,10 @@ function renderActiveBook() {
     chSelect.appendChild(opt);
   });
 
-  const acc = document.getElementById("chapterAccordion");
-  acc.innerHTML = "";
-  b.chapters.forEach(ch => {
-    const isCurrent = ch.chapter_num === chNum;
-    const isLocked = Boolean(ch.locked || ch.progress_pct_start > b.progress.current_pct);
-    const notes = ch.revision_notes || [];
-    const badgeCls = isCurrent
-      ? "bg-[#E57D5B] text-white"
-      : (isLocked ? "bg-[#F1EFEA] text-[#9B9993]" : "bg-[#E7F5EB] text-[#2F7A4A]");
-    const badgeText = isCurrent ? "Reading now" : (isLocked ? "Locked ahead" : `Studied (${notes.length})`);
-
-    const det = document.createElement("details");
-    det.className = `sc-ch-item ${isCurrent ? "is-current" : ""}`;
-
-    const notesHtml = isLocked
-      ? `<div class="sc-note-card text-[#8F918F]">Locked until you reach ${Math.round(ch.progress_pct_start)}% — spoiler-free guardrail active.</div>`
-      : (notes.length
-          ? notes.map(n => {
-              const pNum = Number(n.page_num || 0);
-              const cid = Number(n.chunk_id || 0);
-              const jumpLbl = pNum ? `p. ${pNum}` : `Ch. ${ch.chapter_num}`;
-              const apis = (n.apis || []).map(a => `<span class="rounded-full bg-[#F3EEE7] text-[#30343B] px-2 py-0.5 text-[10px] font-semibold">${escapeHtml(a)}</span>`).join(" ");
-              return `
-                <div class="sc-note-card">
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="font-bold text-[#30343B]">${escapeHtml(n.topic)}</div>
-                    <button type="button" onclick="jumpToReference(${pNum}, ${cid}, ${ch.chapter_num})" class="spring inline-flex items-center gap-1 rounded-full bg-[#FEF4EC] hover:bg-[#E57D5B] text-[#C65A38] hover:text-white border border-[#F5D6C3] px-2 py-0.5 text-[10.5px] font-bold shrink-0">
-                      <iconify-icon icon="lucide:corner-up-right"></iconify-icon><span>${jumpLbl}</span>
-                    </button>
-                  </div>
-                  <p class="mt-1 mb-0 text-[11.5px] leading-5 text-[#5A5E65]">${escapeHtml(n.summary)}</p>
-                  ${apis ? `<div class="mt-1.5 flex flex-wrap gap-1">${apis}</div>` : ""}
-                </div>`;
-            }).join("")
-          : `<div class="sc-note-card text-[#8F918F]">Keep reading through this chapter to unlock revision notes.</div>`);
-
-    det.innerHTML = `
-      <summary>
-        <div class="sc-ch-left">
-          <iconify-icon icon="lucide:chevron-right" class="sc-chevron"></iconify-icon>
-          <span class="sc-ch-title" title="${escapeHtml(ch.title)}">${escapeHtml(ch.title)}</span>
-          <span class="rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${badgeCls}">${badgeText}</span>
-        </div>
-        <div class="sc-ch-right">
-          <span class="text-[11px] font-semibold text-[#8F918F]">${Math.round(ch.progress_pct_end)}%</span>
-          <button type="button" onclick="event.preventDefault(); event.stopPropagation(); setProgress(${ch.progress_pct_end}, 'pill')" class="spring rounded-full bg-white border border-[#E5E1DB] hover:border-[#30343B] text-[#30343B] px-2.5 py-0.5 text-[10.5px] font-bold">
-            Stop here
-          </button>
-        </div>
-      </summary>
-      <div class="sc-notes-body">${notesHtml}</div>
-    `;
-    acc.appendChild(det);
-  });
+  if (!wsActiveTabChapter || !b.chapters.some(c => Number(c.chapter_num) === Number(wsActiveTabChapter))) {
+    wsActiveTabChapter = chNum;
+  }
+  renderWorkspaceChapterTabs(b, wsActiveTabChapter);
 
   const tbody = document.getElementById("tocBody");
   tbody.innerHTML = "";
@@ -860,6 +827,86 @@ function renderActiveBook() {
       </td>`;
     tbody.appendChild(tr);
   });
+}
+
+function renderWorkspaceChapterTabs(b, selectedChNum) {
+  const tabsHost = document.getElementById("wsChapterTabs");
+  const panelHost = document.getElementById("wsChapterPanel");
+  if (!tabsHost || !panelHost || !b) return;
+  const curCh = Number(b.progress.current_chapter || 1);
+  wsActiveTabChapter = Number(selectedChNum || curCh);
+
+  tabsHost.innerHTML = b.chapters.map(ch => {
+    const chN = Number(ch.chapter_num);
+    const isSel = chN === wsActiveTabChapter;
+    const isLocked = Boolean(ch.locked || ch.progress_pct_start > b.progress.current_pct);
+    return `<button type="button" role="tab" aria-selected="${isSel ? "true" : "false"}" tabindex="${isSel ? "0" : "-1"}" data-ch="${chN}" title="${escapeHtml(ch.title)}" onclick="selectWorkspaceChapterTab(${chN})" class="sc-ch-tab ${isLocked ? "is-locked" : ""}">${escapeHtml(shortChapterLabel(ch))}</button>`;
+  }).join("");
+
+  const activeBtn = tabsHost.querySelector(`.sc-ch-tab[data-ch="${wsActiveTabChapter}"]`);
+  if (activeBtn) activeBtn.scrollIntoView({behavior: "smooth", inline: "center", block: "nearest"});
+
+  const ch = b.chapters.find(c => Number(c.chapter_num) === wsActiveTabChapter) || b.chapters[0];
+  if (!ch) { panelHost.innerHTML = ""; return; }
+  const isCurrent = Number(ch.chapter_num) === curCh;
+  const isLocked = Boolean(ch.locked || ch.progress_pct_start > b.progress.current_pct);
+  const notes = ch.revision_notes || [];
+  const badgeCls = isCurrent
+    ? "bg-[#E57D5B] text-white"
+    : (isLocked ? "bg-[#F1EFEA] text-[#9B9993]" : "bg-[#E7F5EB] text-[#2F7A4A]");
+  const badgeText = isCurrent ? "Reading now" : (isLocked ? "Locked ahead" : `Studied (${notes.length})`);
+
+  const notesHtml = isLocked
+    ? `<div class="sc-note-card text-[#8F918F]">Locked until you reach ${Math.round(ch.progress_pct_start)}%. Spoiler-free guardrail stays active.</div>`
+    : (notes.length
+        ? notes.map(n => {
+            const pNum = Number(n.page_num || 0);
+            const cid = Number(n.chunk_id || 0);
+            const jumpLbl = pNum ? `p. ${pNum}` : `Ch. ${ch.chapter_num}`;
+            const apis = (n.apis || []).map(a => `<span class="rounded-full bg-[#F3EEE7] text-[#30343B] px-2 py-0.5 text-[10px] font-semibold">${escapeHtml(a)}</span>`).join(" ");
+            return `
+              <div class="sc-note-card">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="font-bold text-[#30343B]">${escapeHtml(n.topic)}</div>
+                  <button type="button" onclick="jumpToReference(${pNum}, ${cid}, ${ch.chapter_num})" class="spring inline-flex items-center gap-1 rounded-full bg-[#FEF4EC] hover:bg-[#E57D5B] text-[#C65A38] hover:text-white border border-[#F5D6C3] px-2 py-0.5 text-[10.5px] font-bold shrink-0">
+                    <iconify-icon icon="lucide:corner-up-right"></iconify-icon><span>${jumpLbl}</span>
+                  </button>
+                </div>
+                <p class="mt-1 mb-0 text-[11.5px] leading-5 text-[#5A5E65]">${escapeHtml(n.summary)}</p>
+                ${apis ? `<div class="mt-1.5 flex flex-wrap gap-1">${apis}</div>` : ""}
+              </div>`;
+          }).join("")
+        : `<div class="sc-note-card text-[#8F918F]">Keep reading through this chapter to unlock revision notes.</div>`);
+
+  panelHost.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#FFFDFB] border-b border-[#EFEAE1]">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="text-xs font-bold text-[#30343B] truncate">${escapeHtml(ch.title)}</span>
+        <span class="rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${badgeCls}">${badgeText}</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="text-[11px] font-semibold text-[#8F918F]">${Math.round(ch.progress_pct_end)}%</span>
+        <button type="button" onclick="setProgress(${ch.progress_pct_end}, 'pill')" class="spring rounded-full bg-white border border-[#E5E1DB] hover:border-[#30343B] text-[#30343B] px-2.5 py-0.5 text-[10.5px] font-bold">
+          Stop here
+        </button>
+      </div>
+    </div>
+    <div class="sc-notes-body" style="max-height: 210px;">${notesHtml}</div>
+  `;
+}
+
+function selectWorkspaceChapterTab(chNum) {
+  wsActiveTabChapter = Number(chNum);
+  const b = books.find(x => x.id === Number(activeBookId));
+  if (b) renderWorkspaceChapterTabs(b, wsActiveTabChapter);
+}
+
+function stepWorkspaceChapter(delta) {
+  const b = books.find(x => x.id === Number(activeBookId));
+  if (!b || !b.chapters.length) return;
+  const idx = b.chapters.findIndex(c => Number(c.chapter_num) === Number(wsActiveTabChapter));
+  const nextIdx = Math.max(0, Math.min(b.chapters.length - 1, (idx < 0 ? 0 : idx) + delta));
+  selectWorkspaceChapterTab(b.chapters[nextIdx].chapter_num);
 }
 
 async function setProgress(pct, mode = "slider", extra = {}) {
@@ -1697,14 +1744,17 @@ document.getElementById("navWorkspace").onclick = () => switchView("viewWorkspac
 document.getElementById("navRead").onclick = () => switchView("viewRead");
 document.getElementById("cardOpenReaderBtn").onclick = () => switchView("viewRead");
 document.getElementById("toggleTocDrawerBtn").onclick = () => document.getElementById("tocDrawer").classList.toggle("hidden");
-let allStudiedExpanded = false;
-document.getElementById("toggleAllChBtn").onclick = () => {
-  allStudiedExpanded = !allStudiedExpanded;
-  document.querySelectorAll("#chapterAccordion details.sc-ch-item").forEach(det => {
-    det.open = allStudiedExpanded ? !det.innerHTML.includes("Locked ahead") : det.classList.contains("is-current");
-  });
-  document.getElementById("toggleAllChBtn").textContent = allStudiedExpanded ? "Collapse all" : "Expand read";
-};
+document.getElementById("wsPrevChBtn").onclick = () => stepWorkspaceChapter(-1);
+document.getElementById("wsNextChBtn").onclick = () => stepWorkspaceChapter(1);
+document.getElementById("wsChapterTabs").addEventListener("keydown", e => {
+  const tabs = Array.from(document.querySelectorAll("#wsChapterTabs .sc-ch-tab"));
+  const idx = tabs.indexOf(document.activeElement);
+  if (idx < 0) return;
+  if (e.key === "ArrowRight") { e.preventDefault(); const n = tabs[Math.min(tabs.length - 1, idx + 1)]; n.focus(); selectWorkspaceChapterTab(n.dataset.ch); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); const n = tabs[Math.max(0, idx - 1)]; n.focus(); selectWorkspaceChapterTab(n.dataset.ch); }
+  else if (e.key === "Home") { e.preventDefault(); tabs[0].focus(); selectWorkspaceChapterTab(tabs[0].dataset.ch); }
+  else if (e.key === "End") { e.preventDefault(); const n = tabs[tabs.length - 1]; n.focus(); selectWorkspaceChapterTab(n.dataset.ch); }
+});
 document.getElementById("toggleRevisionNotesBtn").onclick = () => {
   revNotesExpanded = !revNotesExpanded;
   renderRevisionNotesDrawer();
