@@ -169,10 +169,18 @@ class KindleCompanionSmokeTests(unittest.TestCase):
             "wsChapterPanel",
             "readerChapterTabs",
             "Exit Focus (Esc)",
+            "appLoadingState",
+            "appErrorState",
+            "emptyLibraryState",
+            'id="workspacePopulated" class="hidden"',
+            "globalErrorBanner",
+            "readerLoadingState",
+            "readerErrorState",
             "pdfReaderPane",
             "/api/v1/books",
         ):
             self.assertIn(marker, HTML_PAGE)
+        self.assertNotIn("Spoiler-free · 32%", HTML_PAGE)
 
         # Validate embedded JS syntax when Node is available
         import re, shutil, subprocess
@@ -507,6 +515,46 @@ class KindleCompanionSmokeTests(unittest.TestCase):
         self.assertNotIn(b1, [b["id"] for b in list_b["books"]])
         s_del_b, _ = handle_api(self.conn, "DELETE", f"/api/v1/books/{b1}", session_token=tok_b)
         self.assertEqual(s_del_b, 404)
+
+    def test_empty_default_library_starts_clean_without_seed_book(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            empty_db = Path(td) / "fresh.db"
+            init_db(db_path=empty_db)
+            conn = get_connection(empty_db)
+            try:
+                s_books, res_books = handle_api(conn, "GET", "/api/v1/books")
+                self.assertEqual(s_books, 200)
+                self.assertEqual(res_books["books"], [])
+                self.assertIsNone(res_books["last_read_book_id"])
+
+                _, me = handle_api(conn, "GET", "/api/v1/auth/me")
+                self.assertIsNone(me["last_read_book"])
+
+                md = "# Chapter 1 Intro\nClean first upload without any pre-seeded sample book.\n".encode("utf-8")
+                s_up, up = handle_api(
+                    conn,
+                    "POST",
+                    "/api/v1/books",
+                    {"filename": "first_book.md", "content_base64": base64.b64encode(md).decode()},
+                )
+                self.assertEqual(s_up, 201)
+                _, after = handle_api(conn, "GET", "/api/v1/books")
+                self.assertEqual(len(after["books"]), 1)
+                self.assertEqual(after["books"][0]["id"], up["book_id"])
+
+                # Re-running init_db(seed=False) cleanly keeps uploaded user book while removing sample books
+                seed_sample_book_fn = __import__("app.db", fromlist=["seed_sample_book"]).seed_sample_book
+                seed_sample_book_fn(conn)
+                conn.commit()
+            finally:
+                conn.close()
+            init_db(db_path=empty_db, seed=False)
+            conn2 = get_connection(empty_db)
+            try:
+                _, after_cleanup = handle_api(conn2, "GET", "/api/v1/books")
+                self.assertEqual([b["title"] for b in after_cleanup["books"]], [up["title"]])
+            finally:
+                conn2.close()
 
 
 if __name__ == "__main__":

@@ -14,19 +14,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Kindle Technical Ebook Companion Prototype CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("init-db", help="Initialize SQLite+FTS5 DB and seed sample technical book")
+    sub.add_parser("init-db", help="Initialize empty SQLite+FTS5 database")
 
     serve_p = sub.add_parser("serve", help="Run local prototype web UI and REST API")
     serve_p.add_argument("--host", default="127.0.0.1")
     serve_p.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
-    serve_p.add_argument("--seed", action="store_true", help="Seed the sample engineering book if DB is empty")
+    serve_p.add_argument("--seed", action="store_true", help="Optionally seed a sample book for demos")
 
     sub.add_parser("test", help="Run smoke and zero-spoiler boundary tests")
 
     args = parser.parse_args()
     if args.cmd == "init-db":
-        path = init_db(seed=True)
-        print(f"Initialized SQLite FTS5 database and seeded sample book at {path}")
+        path = init_db(seed=False)
+        print(f"Initialized SQLite FTS5 database at {path}")
     elif args.cmd == "serve":
         run_server(host=args.host, port=args.port, seed=args.seed)
     elif args.cmd == "test":

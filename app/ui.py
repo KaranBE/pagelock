@@ -116,6 +116,18 @@ HTML_PAGE = """<!DOCTYPE html>
     body.is-focus-mode #pdfScrollBox,
     body.is-focus-mode #readerContent { height: calc(100vh - 210px); max-height: calc(100vh - 210px); }
     body.is-focus-mode #readerContent p.text-sm { font-size: 16px; line-height: 1.75; }
+
+    /* Loading, Empty & Error States */
+    @keyframes sc-spin { to { transform: rotate(360deg); } }
+    @keyframes sc-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+    .sc-spinner { width: 18px; height: 18px; border: 2.5px solid #E5DFD6; border-top-color: var(--coral); border-radius: 50%; animation: sc-spin .75s linear infinite; flex-shrink: 0; display: inline-block; }
+    .sc-spinner-dark { border-color: rgba(255,255,255,.32); border-top-color: #fff; }
+    .sc-skeleton { border-radius: 12px; background: #EFEAE2; animation: sc-pulse 1.3s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .sc-spinner, .sc-skeleton { animation: none !important; }
+    }
+    .sc-alert-error { border: 1px solid #F3C6C6; background: #FDF3F3; color: #9F2D2D; border-radius: 16px; padding: 12px 14px; font-size: 12.5px; }
+    .sc-alert-loading { border: 1px solid #EAE4DA; background: #FAF8F4; color: #5A5E65; border-radius: 16px; padding: 12px 14px; font-size: 12.5px; }
   </style>
 </head>
 <body>
@@ -132,20 +144,22 @@ HTML_PAGE = """<!DOCTYPE html>
         </div>
       </div>
 
-      <nav class="sc-nav">
+      <nav id="navBar" class="sc-nav hidden">
         <button id="navWorkspace" class="spring is-active">Catch-Up &amp; Q&amp;A</button>
         <button id="navRead" class="spring">Read Book</button>
       </nav>
 
       <div class="flex flex-wrap items-center gap-2 text-xs">
-        <span class="sc-safe-pill">
-          <span class="w-2 h-2 rounded-full bg-[#54B676]"></span>
-          <span id="headerSafeStatus">Spoiler-free · 32%</span>
-        </span>
-        <select id="bookSelect" aria-label="Select book" class="sc-select"></select>
-        <button id="deleteBookBtn" title="Remove book from library" class="spring rounded-full bg-white border border-[#E5E1DB] hover:border-[#F1D5D5] text-[#8F918F] hover:text-[#C24141] w-9 h-9 flex items-center justify-center">
-          <iconify-icon icon="lucide:trash-2" class="text-sm"></iconify-icon>
-        </button>
+        <div id="headerBookControls" class="hidden flex flex-wrap items-center gap-2">
+          <span class="sc-safe-pill">
+            <span class="w-2 h-2 rounded-full bg-[#54B676]"></span>
+            <span id="headerSafeStatus">Spoiler-free</span>
+          </span>
+          <select id="bookSelect" aria-label="Select book" class="sc-select"></select>
+          <button id="deleteBookBtn" title="Remove book from library" class="spring rounded-full bg-white border border-[#E5E1DB] hover:border-[#F1D5D5] text-[#8F918F] hover:text-[#C24141] w-9 h-9 flex items-center justify-center">
+            <iconify-icon icon="lucide:trash-2" class="text-sm"></iconify-icon>
+          </button>
+        </div>
         <button id="openAuthBtn" class="spring rounded-full bg-[#30343B] text-white px-3.5 py-2 font-bold flex items-center gap-1.5 border-0">
           <iconify-icon icon="lucide:user"></iconify-icon>
           <span>Sign in</span>
@@ -160,44 +174,117 @@ HTML_PAGE = """<!DOCTYPE html>
 
     <!-- View 1: Catch-Up & Q&A -->
     <main id="viewWorkspace" class="sc-main">
-      <div id="guestSyncBanner" class="mb-3.5 rounded-2xl bg-[#FEF9F3] border border-[#F2E7D8] px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div class="flex items-center gap-2.5 text-[#5A5E65]">
-          <iconify-icon icon="lucide:bookmark-check" class="text-[#E57D5B] text-base shrink-0"></iconify-icon>
-          <span><strong>Sign in</strong> to organize books by category and automatically resume your last read book next time.</span>
+      <!-- Global Non-Blocking Error Banner -->
+      <div id="globalErrorBanner" role="alert" class="hidden mb-4 sc-alert-error flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <iconify-icon icon="lucide:alert-circle" class="text-base shrink-0"></iconify-icon>
+          <span id="globalErrorText">Something went wrong.</span>
         </div>
-        <button id="bannerAuthBtn" type="button" class="spring rounded-full bg-[#30343B] text-white px-3.5 py-1.5 text-[11px] font-bold border-0">
-          Sign in / Create account
-        </button>
+        <div class="flex items-center gap-2">
+          <button id="globalErrorRetryBtn" type="button" class="hidden spring rounded-full bg-[#9F2D2D] text-white px-3 py-1 text-[11px] font-bold border-0">Retry</button>
+          <button id="dismissGlobalErrorBtn" type="button" class="text-[11px] font-bold text-[#9F2D2D] bg-transparent border-0">Dismiss</button>
+        </div>
       </div>
 
-      <div class="sc-grid">
-        <!-- Left Rail: Book Card + Categorized Shelf + Library Upload -->
-        <aside class="sc-stack">
-          <section class="sc-card-warm soft-shadow">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <p class="text-[11px] font-bold uppercase tracking-[.16em] text-[#A69A8A] m-0">Currently reading</p>
-                <h2 id="cardBookTitle" class="archivo text-xl font-bold mt-2 leading-snug">Loading book...</h2>
-                <p id="cardBookAuthor" class="text-xs text-[#88877F] mt-1"></p>
+      <!-- 1. Initial Loading State -->
+      <section id="appLoadingState" aria-live="polite" class="max-w-lg mx-auto my-8 sc-card soft-shadow text-center py-10 px-6">
+        <div class="flex justify-center mb-4"><span class="sc-spinner" style="width:28px;height:28px;"></span></div>
+        <h2 class="archivo text-lg font-bold m-0 text-[#30343B]">Loading your library...</h2>
+        <p class="text-xs text-[#7B7E84] mt-1.5 mb-5">Checking your books, categories, and saved bookmarks.</p>
+        <div class="space-y-2.5 max-w-xs mx-auto">
+          <div class="sc-skeleton h-3 w-full"></div>
+          <div class="sc-skeleton h-3 w-4/5 mx-auto"></div>
+        </div>
+      </section>
+
+      <!-- 2. Initial Load Error State -->
+      <section id="appErrorState" role="alert" class="hidden max-w-lg mx-auto my-8 sc-card soft-shadow text-center py-9 px-6">
+        <div class="w-12 h-12 rounded-2xl bg-[#FDF3F3] text-[#9F2D2D] mx-auto flex items-center justify-center mb-3">
+          <iconify-icon icon="lucide:wifi-off" class="text-2xl"></iconify-icon>
+        </div>
+        <h2 class="archivo text-lg font-bold m-0 text-[#30343B]">Could not load your library</h2>
+        <p id="appErrorText" class="text-xs text-[#9F2D2D] mt-2 mb-5">Check your connection and try again.</p>
+        <button id="retryBootstrapBtn" type="button" class="spring sc-btn-dark">
+          <iconify-icon icon="lucide:refresh-cw"></iconify-icon> Try again
+        </button>
+      </section>
+
+      <!-- 3. Empty Library Onboarding State (Upload first before revealing other UI parts) -->
+      <section id="emptyLibraryState" class="hidden max-w-xl mx-auto my-5 sc-card soft-shadow">
+        <div class="text-center">
+          <div class="w-12 h-12 rounded-2xl bg-[#FEF9F3] border border-[#F2E7D8] text-[#E57D5B] mx-auto flex items-center justify-center mb-3">
+            <iconify-icon icon="lucide:book-plus" class="text-2xl"></iconify-icon>
+          </div>
+          <h1 class="archivo text-2xl font-bold tracking-tight m-0 text-[#30343B]">Upload a book to start reading</h1>
+          <p class="text-xs text-[#7B7E84] mt-2 leading-relaxed">
+            Drop a DRM-free PDF, EPUB, or Markdown book. Reading progress, chapter tabs, revision notes, and Q&amp;A appear right after your first upload.
+          </p>
+        </div>
+
+        <label id="emptyDropZone" for="emptyBookFile" class="sc-dropzone mt-5 py-7">
+          <iconify-icon icon="lucide:upload-cloud" class="text-3xl text-[#E57D5B]"></iconify-icon>
+          <p class="text-sm mt-2 font-bold text-[#30343B]">Choose or drop a book file</p>
+          <p id="emptySelectedFileName" class="text-xs text-[#88877F] mt-1">Supports .pdf, .epub, .md, and .txt (up to 50 MB)</p>
+          <input id="emptyBookFile" type="file" class="hidden" accept=".epub,.pdf,.md,.txt,.azw,.kfx">
+        </label>
+
+        <div class="mt-4">
+          <label for="emptyUploadCategorySelect" class="text-[11px] font-semibold text-[#7B7E84] block mb-1">Book category</label>
+          <select id="emptyUploadCategorySelect" class="sc-select w-full max-w-none"></select>
+          <input id="emptyUploadCustomCategoryInput" type="text" maxlength="40" placeholder="Enter custom category (e.g. Finance)" class="hidden mt-2 w-full rounded-full border border-[#E5E1DB] px-3 py-1.5 text-xs outline-none">
+        </div>
+
+        <button id="emptyUploadBtn" type="button" class="spring sc-btn-coral mt-4 w-full">
+          <span>Upload &amp; Open Book</span>
+        </button>
+        <div id="emptyUploadStatus" class="mt-3" aria-live="polite"></div>
+
+        <div id="emptyAuthHint" class="mt-5 pt-4 border-t border-[#EEEAE4] flex flex-wrap items-center justify-between gap-2 text-xs text-[#7B7E84]">
+          <span>Already uploaded books to an account?</span>
+          <button id="emptyAuthBtn" type="button" class="spring rounded-full bg-[#F3EEE7] text-[#30343B] px-3.5 py-1.5 font-bold border-0">Sign in to resume</button>
+        </div>
+      </section>
+
+      <!-- 4. Populated Workspace (Hidden until >= 1 book exists) -->
+      <div id="workspacePopulated" class="hidden">
+        <div id="guestSyncBanner" class="mb-3.5 rounded-2xl bg-[#FEF9F3] border border-[#F2E7D8] px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2.5 text-[#5A5E65]">
+            <iconify-icon icon="lucide:bookmark-check" class="text-[#E57D5B] text-base shrink-0"></iconify-icon>
+            <span><strong>Sign in</strong> to organize books by category and automatically resume your last read book next time.</span>
+          </div>
+          <button id="bannerAuthBtn" type="button" class="spring rounded-full bg-[#30343B] text-white px-3.5 py-1.5 text-[11px] font-bold border-0">
+            Sign in / Create account
+          </button>
+        </div>
+
+        <div class="sc-grid">
+          <!-- Left Rail: Book Card + Categorized Shelf + Library Upload -->
+          <aside class="sc-stack">
+            <section class="sc-card-warm soft-shadow">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <p class="text-[11px] font-bold uppercase tracking-[.16em] text-[#A69A8A] m-0">Currently reading</p>
+                  <h2 id="cardBookTitle" class="archivo text-xl font-bold mt-2 leading-snug"></h2>
+                  <p id="cardBookAuthor" class="text-xs text-[#88877F] mt-1"></p>
+                </div>
+                <span class="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#A69A8A] uppercase" id="cardFormatBadge"></span>
               </div>
-              <span class="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#A69A8A] uppercase" id="cardFormatBadge">EPUB</span>
-            </div>
-            <div class="mt-3 flex items-center justify-between gap-2">
-              <span class="text-[11px] font-semibold text-[#88877F]">Category</span>
-              <select id="activeCategorySelect" aria-label="Active book category" class="sc-select text-[11px] py-1 px-2.5"></select>
-            </div>
-            <div class="mt-4 flex justify-between text-xs font-semibold">
-              <span id="cardChapterTitle" class="truncate max-w-[220px]">Chapter 4</span>
-              <span id="cardPctText" class="text-[#E57D5B]">32%</span>
-            </div>
-            <div class="sc-progress-track">
-              <div id="cardProgressBar" class="sc-progress-fill" style="width: 32%"></div>
-            </div>
-            <p id="cardResumeNote" class="text-[11px] text-[#979188] mt-3">Saved bookmark ready</p>
-            <button id="cardOpenReaderBtn" class="spring sc-btn-dark mt-4 w-full">
-              <iconify-icon icon="lucide:book-open-check"></iconify-icon> Open &amp; Resume Reading
-            </button>
-          </section>
+              <div class="mt-3 flex items-center justify-between gap-2">
+                <span class="text-[11px] font-semibold text-[#88877F]">Category</span>
+                <select id="activeCategorySelect" aria-label="Active book category" class="sc-select text-[11px] py-1 px-2.5"></select>
+              </div>
+              <div class="mt-4 flex justify-between text-xs font-semibold">
+                <span id="cardChapterTitle" class="truncate max-w-[220px]"></span>
+                <span id="cardPctText" class="text-[#E57D5B]">0%</span>
+              </div>
+              <div class="sc-progress-track">
+                <div id="cardProgressBar" class="sc-progress-fill" style="width: 0%"></div>
+              </div>
+              <p id="cardResumeNote" class="text-[11px] text-[#979188] mt-3"></p>
+              <button id="cardOpenReaderBtn" class="spring sc-btn-dark mt-4 w-full">
+                <iconify-icon icon="lucide:book-open-check"></iconify-icon> Open &amp; Resume Reading
+              </button>
+            </section>
 
           <section class="sc-card soft-shadow">
             <div class="flex items-center justify-between gap-2 mb-2.5">
@@ -351,10 +438,25 @@ HTML_PAGE = """<!DOCTYPE html>
           </section>
         </section>
       </div>
+      </div>
     </main>
 
     <!-- View 2: Read Book & Resume -->
     <section id="viewRead" class="sc-main hidden" style="max-width: 1360px;">
+      <div id="readerLoadingState" aria-live="polite" class="hidden max-w-lg mx-auto my-8 sc-card soft-shadow text-center py-10 px-6">
+        <div class="flex justify-center mb-4"><span class="sc-spinner" style="width:28px;height:28px;"></span></div>
+        <h2 class="archivo text-lg font-bold m-0 text-[#30343B]">Opening your book...</h2>
+        <p class="text-xs text-[#7B7E84] mt-1.5">Loading chapters and your saved bookmark.</p>
+      </div>
+      <div id="readerErrorState" role="alert" class="hidden max-w-lg mx-auto my-8 sc-card soft-shadow text-center py-9 px-6">
+        <h2 class="archivo text-lg font-bold m-0 text-[#30343B]">Unable to open this book</h2>
+        <p id="readerErrorText" class="text-xs text-[#9F2D2D] mt-2 mb-4">Could not load book content.</p>
+        <div class="flex justify-center gap-2">
+          <button id="retryReaderBtn" type="button" class="spring sc-btn-dark">Retry</button>
+          <button id="backToLibraryBtn" type="button" class="spring sc-chip">Back to library</button>
+        </div>
+      </div>
+      <div id="readerBodyWrap">
       <div id="readerResumeBanner" class="hidden mb-4 rounded-2xl bg-[#E7F5EB] border border-[#BCE2C6] px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-[#2F7A4A] font-semibold">
         <span id="readerResumeBannerText">Resumed your last read book</span>
         <button id="dismissResumeBannerBtn" type="button" class="text-[#2F7A4A] hover:text-[#1D5130] border-0 bg-transparent font-bold">Dismiss</button>
@@ -455,7 +557,7 @@ HTML_PAGE = """<!DOCTYPE html>
           <div class="lg:sticky lg:top-[96px] sc-card-dark soft-shadow">
             <div class="flex items-center justify-between">
               <span class="text-xs uppercase tracking-[.16em] text-[#B8C0C8] font-bold">Reading Companion</span>
-              <span id="readerLockPct" class="text-[#FFAB88] text-sm font-bold">32%</span>
+              <span id="readerLockPct" class="text-[#FFAB88] text-sm font-bold">0%</span>
             </div>
             <p class="text-[11px] text-[#B8C0C8] mt-1">Answers stay strictly up to your bookmark.</p>
 
@@ -479,6 +581,7 @@ HTML_PAGE = """<!DOCTYPE html>
             </div>
           </div>
         </aside>
+      </div>
       </div>
     </section>
   </div>
@@ -545,11 +648,58 @@ let pdfRenderObserver = null;
 let pdfTrackerObserver = null;
 let pdfScrollLockUntil = 0;
 
+let lastAttemptedQuery = "";
+let globalRetryFn = null;
+
 async function api(url, opts = {}) {
-  const res = await fetch(url, opts);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Request failed");
+  let res;
+  try {
+    res = await fetch(url, opts);
+  } catch (_) {
+    throw new Error("Network error. Check your connection and try again.");
+  }
+  const rawText = await res.text();
+  let data = {};
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch (_) {
+      throw new Error(res.ok ? "Unexpected response from server." : `Server error (${res.status}). Please try again.`);
+    }
+  }
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
+}
+
+function setWorkspaceUiState(mode, errMsg = "") {
+  document.getElementById("appLoadingState").classList.toggle("hidden", mode !== "loading");
+  document.getElementById("appErrorState").classList.toggle("hidden", mode !== "error");
+  document.getElementById("emptyLibraryState").classList.toggle("hidden", mode !== "empty");
+  document.getElementById("workspacePopulated").classList.toggle("hidden", mode !== "ready");
+  document.getElementById("navBar").classList.toggle("hidden", mode !== "ready");
+  document.getElementById("headerBookControls").classList.toggle("hidden", mode !== "ready");
+  if (mode === "error" && errMsg) {
+    document.getElementById("appErrorText").textContent = errMsg;
+  }
+  if (mode !== "ready") {
+    document.getElementById("answerSection").classList.add("hidden");
+  }
+}
+
+function showGlobalError(msg, retryFn = null) {
+  const banner = document.getElementById("globalErrorBanner");
+  const textEl = document.getElementById("globalErrorText");
+  const retryBtn = document.getElementById("globalErrorRetryBtn");
+  globalRetryFn = retryFn;
+  if (textEl) textEl.textContent = msg || "Something went wrong. Please try again.";
+  if (retryBtn) retryBtn.classList.toggle("hidden", !retryFn);
+  if (banner) banner.classList.remove("hidden");
+}
+
+function clearGlobalError() {
+  globalRetryFn = null;
+  const banner = document.getElementById("globalErrorBanner");
+  if (banner) banner.classList.add("hidden");
 }
 
 function toggleFocusMode(forceState = null) {
@@ -617,6 +767,8 @@ function renderAuthState() {
     if (openBtn) openBtn.classList.add("hidden");
     if (pill) pill.classList.remove("hidden");
     if (banner) banner.classList.add("hidden");
+    const authHint = document.getElementById("emptyAuthHint");
+    if (authHint) authHint.classList.add("hidden");
     const name = currentUser.display_name || currentUser.username || "Reader";
     document.getElementById("userInitialBadge").textContent = name.charAt(0).toUpperCase();
     document.getElementById("userDisplayLabel").textContent = name;
@@ -624,6 +776,8 @@ function renderAuthState() {
     if (openBtn) openBtn.classList.remove("hidden");
     if (pill) pill.classList.add("hidden");
     if (banner) banner.classList.remove("hidden");
+    const authHint = document.getElementById("emptyAuthHint");
+    if (authHint) authHint.classList.remove("hidden");
   }
 }
 
@@ -719,11 +873,14 @@ async function selectBook(bookId, openReader = false) {
 
 async function loadBooks(selectId = null) {
   const data = await api("/api/v1/books");
+  clearGlobalError();
   books = data.books || [];
   availableCategories = data.categories || availableCategories;
-  if (data.last_read_book_id) lastReadBookId = Number(data.last_read_book_id);
+  lastReadBookId = data.last_read_book_id ? Number(data.last_read_book_id) : null;
   const upSel = document.getElementById("uploadCategorySelect");
   if (upSel && !upSel.options.length) populateCategorySelect(upSel, true, "auto");
+  const emptyUpSel = document.getElementById("emptyUploadCategorySelect");
+  if (emptyUpSel && !emptyUpSel.options.length) populateCategorySelect(emptyUpSel, true, "auto");
 
   const sel = document.getElementById("bookSelect");
   sel.innerHTML = "";
@@ -739,26 +896,23 @@ async function loadBooks(selectId = null) {
     activeBookId = Number(preferred);
     localStorage.setItem("activeBookId", String(activeBookId));
     sel.value = activeBookId;
+    setWorkspaceUiState("ready");
     renderCategoryControls();
     renderLibraryShelf();
     renderActiveBook();
   } else {
     activeBookId = null;
+    wsActiveTabChapter = null;
     localStorage.removeItem("activeBookId");
-    renderCategoryControls();
-    renderLibraryShelf();
-    document.getElementById("headerSafeStatus").textContent = "Library empty";
-    document.getElementById("cardBookTitle").textContent = "No books loaded yet";
-    document.getElementById("cardBookAuthor").textContent = "Upload a DRM-free PDF, EPUB, or notes file below";
-    document.getElementById("cardFormatBadge").textContent = "READY";
-    document.getElementById("cardChapterTitle").textContent = "Waiting for book";
-    document.getElementById("cardPctText").textContent = "0%";
-    document.getElementById("cardProgressBar").style.width = "0%";
-    document.getElementById("cardResumeNote").textContent = "Upload a book to track progress & build revision notes";
+    document.getElementById("headerSafeStatus").textContent = "No book loaded";
     document.getElementById("wsChapterTabs").innerHTML = "";
-    document.getElementById("wsChapterPanel").innerHTML = `<div class="p-4 text-xs text-[#77756E]">Add a PDF, EPUB, or Markdown book on the left to generate chapter revision notes and read spoiler-free.</div>`;
+    document.getElementById("wsChapterPanel").innerHTML = "";
     document.getElementById("chapterSelect").innerHTML = "";
     document.getElementById("tocBody").innerHTML = "";
+    setWorkspaceUiState("empty");
+    if (!document.getElementById("viewRead").classList.contains("hidden")) {
+      switchView("viewWorkspace");
+    }
   }
 }
 
@@ -912,27 +1066,37 @@ function stepWorkspaceChapter(delta) {
 
 async function setProgress(pct, mode = "slider", extra = {}) {
   if (!activeBookId) return;
-  const body = {input_mode: mode, ...extra};
-  if (pct !== null && pct !== undefined) body.current_pct = Number(pct);
-  await api(`/api/v1/books/${activeBookId}/progress`, {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(body)
-  });
-  await loadBooks(activeBookId);
-  if (!document.getElementById("viewRead").classList.contains("hidden")) {
-    await loadReaderView(false);
+  clearGlobalError();
+  try {
+    const body = {input_mode: mode, ...extra};
+    if (pct !== null && pct !== undefined) body.current_pct = Number(pct);
+    await api(`/api/v1/books/${activeBookId}/progress`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    });
+    await loadBooks(activeBookId);
+    if (!document.getElementById("viewRead").classList.contains("hidden")) {
+      await loadReaderView(false);
+    }
+  } catch (err) {
+    showGlobalError(`Could not save reading progress: ${err.message}`, () => setProgress(pct, mode, extra));
   }
 }
 
 async function saveToc(chNum) {
-  const val = document.getElementById(`toc_${chNum}`).value;
-  await api(`/api/v1/books/${activeBookId}/toc`, {
-    method: "PATCH",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({chapter_num: chNum, new_pct_end: Number(val)})
-  });
-  await loadBooks(activeBookId);
+  clearGlobalError();
+  try {
+    const val = document.getElementById(`toc_${chNum}`).value;
+    await api(`/api/v1/books/${activeBookId}/toc`, {
+      method: "PATCH",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({chapter_num: chNum, new_pct_end: Number(val)})
+    });
+    await loadBooks(activeBookId);
+  } catch (err) {
+    showGlobalError(`Could not update chapter boundary: ${err.message}`, () => saveToc(chNum));
+  }
 }
 
 function renderQuotes() {
@@ -1122,10 +1286,28 @@ document.querySelectorAll(".recap-style-btn").forEach(btn => {
 
 async function runQuery(text) {
   if (!activeBookId || !text.trim()) return;
+  lastAttemptedQuery = text;
   const askBtn = document.getElementById("askBtn");
   const readAskBtn = document.getElementById("readAskBtn");
-  if (askBtn) { askBtn.disabled = true; askBtn.textContent = "Working..."; }
-  if (readAskBtn) { readAskBtn.disabled = true; readAskBtn.textContent = "Working..."; }
+  const catchBtn = document.getElementById("catchupBtn");
+  const readCatchBtn = document.getElementById("readCatchupBtn");
+  const arrowHtml = `<iconify-icon icon="lucide:arrow-up"></iconify-icon>`;
+  const spinHtml = `<span class="sc-spinner sc-spinner-dark" style="width:14px;height:14px;"></span>`;
+  if (askBtn) { askBtn.disabled = true; askBtn.innerHTML = spinHtml; }
+  if (readAskBtn) { readAskBtn.disabled = true; readAskBtn.innerHTML = spinHtml; }
+  if (catchBtn) catchBtn.disabled = true;
+  if (readCatchBtn) readCatchBtn.disabled = true;
+
+  document.getElementById("answerSection").classList.remove("hidden");
+  document.getElementById("answerHeading").textContent = "Searching unlocked chapters...";
+  document.getElementById("statusDot").className = "w-2.5 h-2.5 rounded-full bg-[#E57D5B]";
+  document.getElementById("recapStyleBar").classList.add("hidden");
+  document.getElementById("toggleRevisionNotesBtn").classList.add("hidden");
+  document.getElementById("revisionNotesDrawer").classList.add("hidden");
+  document.getElementById("evidenceDrawer").classList.add("hidden");
+  document.getElementById("answerBox").innerHTML = `<div class="sc-alert-loading flex items-center gap-2.5"><span class="sc-spinner"></span><span>Reading only the chapters up to your bookmark...</span></div>`;
+  document.getElementById("readAnswerBox").innerHTML = `<div class="flex items-center gap-2 text-[#CBD5E1]"><span class="sc-spinner sc-spinner-dark" style="width:14px;height:14px;"></span><span>Searching unlocked chapters...</span></div>`;
+
   try {
     const data = await api(`/api/v1/books/${activeBookId}/query`, {
       method: "POST",
@@ -1142,7 +1324,6 @@ async function runQuery(text) {
     quotesExpanded = false;
     fullQuoteMode = false;
 
-    document.getElementById("answerSection").classList.remove("hidden");
     const refused = data.insufficient_within_boundary;
     document.getElementById("answerHeading").textContent = refused ? "Not covered up to your bookmark" : `Answer up to Ch. ${data.current_chapter} (${Math.round(data.current_pct)}%)`;
     document.getElementById("statusDot").className = `w-2.5 h-2.5 rounded-full ${refused ? "bg-[#E57D5B]" : "bg-[#54B676]"}`;
@@ -1158,12 +1339,18 @@ async function runQuery(text) {
   } catch (err) {
     document.getElementById("answerSection").classList.remove("hidden");
     document.getElementById("answerHeading").textContent = "Could not fetch answer";
-    document.getElementById("statusDot").className = "w-2.5 h-2.5 rounded-full bg-[#E57D5B]";
-    document.getElementById("answerBox").textContent = `Error: ${err.message}`;
-    document.getElementById("readAnswerBox").textContent = `Error: ${err.message}`;
+    document.getElementById("statusDot").className = "w-2.5 h-2.5 rounded-full bg-[#C24141]";
+    document.getElementById("answerBox").innerHTML = `
+      <div role="alert" class="sc-alert-error flex flex-wrap items-center justify-between gap-2">
+        <span>${escapeHtml(err.message)}</span>
+        <button type="button" onclick="runQuery(lastAttemptedQuery)" class="spring rounded-full bg-[#9F2D2D] text-white px-3 py-1 text-[11px] font-bold border-0">Retry</button>
+      </div>`;
+    document.getElementById("readAnswerBox").innerHTML = `<div role="alert" class="text-[#FCA5A5]">Error: ${escapeHtml(err.message)}</div>`;
   } finally {
-    if (askBtn) { askBtn.disabled = false; askBtn.textContent = "Ask"; }
-    if (readAskBtn) { readAskBtn.disabled = false; readAskBtn.textContent = "Ask"; }
+    if (askBtn) { askBtn.disabled = false; askBtn.innerHTML = arrowHtml; }
+    if (readAskBtn) { readAskBtn.disabled = false; readAskBtn.innerHTML = arrowHtml; }
+    if (catchBtn) catchBtn.disabled = false;
+    if (readCatchBtn) readCatchBtn.disabled = false;
   }
 }
 
@@ -1540,77 +1727,106 @@ function stepReaderChapter(delta) {
   selectReaderChapterTab(tabs[nextIdx].dataset.ch);
 }
 
+function setReaderUiState(mode, errMsg = "") {
+  document.getElementById("readerLoadingState").classList.toggle("hidden", mode !== "loading");
+  document.getElementById("readerErrorState").classList.toggle("hidden", mode !== "error");
+  document.getElementById("readerBodyWrap").classList.toggle("hidden", mode !== "ready");
+  if (mode === "error" && errMsg) {
+    document.getElementById("readerErrorText").textContent = errMsg;
+  }
+}
+
 async function loadReaderView(autoJump = false) {
   if (!activeBookId) return;
-  const data = await api(`/api/v1/books/${activeBookId}/read`);
-  const b = data.book;
-  const prog = data.progress;
-  savedBookmarkId = prog.last_chunk_id;
-  savedPageNum = Number(prog.last_page_num || 1);
-  readerTotalPages = Number(b.total_pages || 0);
-  readerChunksCache = data.chunks || [];
-  readerChaptersCache = data.chapters || [];
-  const pct = Math.round(prog.current_pct || 0);
+  setReaderUiState("loading");
+  try {
+    const data = await api(`/api/v1/books/${activeBookId}/read`);
+    const b = data.book;
+    const prog = data.progress;
+    savedBookmarkId = prog.last_chunk_id;
+    savedPageNum = Number(prog.last_page_num || 1);
+    readerTotalPages = Number(b.total_pages || 0);
+    readerChunksCache = data.chunks || [];
+    readerChaptersCache = data.chapters || [];
+    const pct = Math.round(prog.current_pct || 0);
 
-  document.getElementById("readerBookTitle").textContent = b.title;
-  document.getElementById("focusBookLabel").textContent = b.title;
-  document.getElementById("readerCategoryBadge").textContent = b.category || "General";
-  document.getElementById("readerLockPct").textContent = `${pct}%`;
-  const pageText = readerTotalPages ? ` · Page ${savedPageNum} of ${readerTotalPages}` : "";
-  document.getElementById("resumeStatusBadge").textContent = `Saved bookmark: Ch. ${prog.current_chapter}${pageText} (${pct}%)`;
+    document.getElementById("readerBookTitle").textContent = b.title;
+    document.getElementById("focusBookLabel").textContent = b.title;
+    document.getElementById("readerCategoryBadge").textContent = b.category || "General";
+    document.getElementById("readerLockPct").textContent = `${pct}%`;
+    const pageText = readerTotalPages ? ` · Page ${savedPageNum} of ${readerTotalPages}` : "";
+    document.getElementById("resumeStatusBadge").textContent = `Saved bookmark: Ch. ${prog.current_chapter}${pageText} (${pct}%)`;
 
-  const hasPdf = b.format === "pdf" && b.has_file;
-  if (autoJump) setReaderMode(hasPdf ? "pdf" : "text", hasPdf);
-  else setReaderMode(readerMode === "pdf" && hasPdf ? "pdf" : "text", hasPdf);
+    setReaderUiState("ready");
 
-  if (hasPdf) {
-    document.getElementById("pdfPageInput").max = Math.max(readerTotalPages, 1);
-    document.getElementById("pdfTotalPagesLabel").textContent = `/ ${Math.max(readerTotalPages, 1)}`;
-    if (autoJump || loadedPdfBookId !== activeBookId) {
-      document.getElementById("pdfPageInput").value = savedPageNum;
-      await initPdfViewer(activeBookId, savedPageNum);
-      if (autoJump) goToPdfPage(savedPageNum, false);
-    } else {
-      updatePdfBookmarkHighlight();
+    const hasPdf = b.format === "pdf" && b.has_file;
+    if (autoJump) setReaderMode(hasPdf ? "pdf" : "text", hasPdf);
+    else setReaderMode(readerMode === "pdf" && hasPdf ? "pdf" : "text", hasPdf);
+
+    if (hasPdf) {
+      document.getElementById("pdfPageInput").max = Math.max(readerTotalPages, 1);
+      document.getElementById("pdfTotalPagesLabel").textContent = `/ ${Math.max(readerTotalPages, 1)}`;
+      if (autoJump || loadedPdfBookId !== activeBookId) {
+        document.getElementById("pdfPageInput").value = savedPageNum;
+        await initPdfViewer(activeBookId, savedPageNum);
+        if (autoJump) goToPdfPage(savedPageNum, false);
+      } else {
+        updatePdfBookmarkHighlight();
+      }
     }
-  }
 
-  const chFilter = document.getElementById("readerChapterFilter");
-  chFilter.innerHTML = "";
-  readerChaptersCache.forEach(c => {
-    const opt = document.createElement("option");
-    opt.value = c.chapter_num;
-    opt.textContent = `${c.chapter_num}. ${c.title}`;
-    if (Number(c.chapter_num) === Number(prog.current_chapter)) opt.selected = true;
-    chFilter.appendChild(opt);
-  });
-  let initialTabKey = String(prog.current_chapter || 1);
-  if (readerChunksCache.length <= 250) {
-    const allOpt = document.createElement("option");
-    allOpt.value = "all";
-    allOpt.textContent = "All chapters";
-    chFilter.appendChild(allOpt);
-    chFilter.value = "all";
-    renderReaderChunks("all");
-    if (readerMode === "text") initialTabKey = "all";
-  } else {
-    renderReaderChunks(prog.current_chapter);
+    const chFilter = document.getElementById("readerChapterFilter");
+    chFilter.innerHTML = "";
+    readerChaptersCache.forEach(c => {
+      const opt = document.createElement("option");
+      opt.value = c.chapter_num;
+      opt.textContent = `${c.chapter_num}. ${c.title}`;
+      if (Number(c.chapter_num) === Number(prog.current_chapter)) opt.selected = true;
+      chFilter.appendChild(opt);
+    });
+    let initialTabKey = String(prog.current_chapter || 1);
+    if (readerChunksCache.length <= 250) {
+      const allOpt = document.createElement("option");
+      allOpt.value = "all";
+      allOpt.textContent = "All chapters";
+      chFilter.appendChild(allOpt);
+      chFilter.value = "all";
+      renderReaderChunks("all");
+      if (readerMode === "text") initialTabKey = "all";
+    } else {
+      renderReaderChunks(prog.current_chapter);
+    }
+    renderReaderChapterTabs(initialTabKey);
+    if (autoJump && readerMode === "text") setTimeout(jumpToSavedPosition, 60);
+  } catch (err) {
+    setReaderUiState("error", err.message);
   }
-  renderReaderChapterTabs(initialTabKey);
-  if (autoJump && readerMode === "text") setTimeout(jumpToSavedPosition, 60);
 }
 
 async function stopHereChunk(cid) {
   await setProgress(null, "reader_stop", {chunk_id: cid});
 }
 
-async function uploadSelectedFile(file) {
-  if (!file) return;
-  document.getElementById("selectedFileName").textContent = file.name;
-  const statusEl = document.getElementById("uploadStatus");
-  statusEl.innerHTML = `<span class="text-[#77756E]">Uploading & indexing "${file.name}"...</span>`;
-  const selCat = document.getElementById("uploadCategorySelect").value;
-  const customCat = document.getElementById("uploadCustomCategoryInput").value.trim();
+async function uploadSelectedFile(file, source = "panel") {
+  const isEmpty = source === "empty";
+  const statusEl = document.getElementById(isEmpty ? "emptyUploadStatus" : "uploadStatus");
+  if (!file) {
+    statusEl.innerHTML = `<div role="alert" class="sc-alert-error">Choose a DRM-free .pdf, .epub, .md, or .txt file first.</div>`;
+    return;
+  }
+  const nameEl = document.getElementById(isEmpty ? "emptySelectedFileName" : "selectedFileName");
+  const catSel = document.getElementById(isEmpty ? "emptyUploadCategorySelect" : "uploadCategorySelect");
+  const customInp = document.getElementById(isEmpty ? "emptyUploadCustomCategoryInput" : "uploadCustomCategoryInput");
+  const panelBtn = document.getElementById("uploadBtn");
+  const emptyBtn = document.getElementById("emptyUploadBtn");
+
+  if (nameEl) nameEl.textContent = file.name;
+  statusEl.innerHTML = `<div class="sc-alert-loading flex items-center gap-2.5"><span class="sc-spinner"></span><span>Uploading &amp; indexing "${escapeHtml(file.name)}"...</span></div>`;
+  if (panelBtn) panelBtn.disabled = true;
+  if (emptyBtn) emptyBtn.disabled = true;
+
+  const selCat = catSel ? catSel.value : "auto";
+  const customCat = customInp ? customInp.value.trim() : "";
   const chosenCategory = selCat === "__custom__" ? (customCat || "General") : selCat;
   try {
     const res = await api("/api/v1/books/raw", {
@@ -1622,13 +1838,16 @@ async function uploadSelectedFile(file) {
       },
       body: file
     });
-    statusEl.innerHTML = `<span class="text-[#398254]">Added "${escapeHtml(res.title)}" (${escapeHtml(res.category || "General")}). Opening reader...</span>`;
+    statusEl.innerHTML = `<div class="rounded-xl bg-[#E7F5EB] border border-[#BCE2C6] px-3 py-2 text-xs text-[#2F7A4A] font-semibold">Added "${escapeHtml(res.title)}" (${escapeHtml(res.category || "General")}). Opening reader...</div>`;
     localStorage.setItem("activeBookId", String(res.book_id));
     lastReadBookId = Number(res.book_id);
     await loadBooks(res.book_id);
     switchView("viewRead");
   } catch (err) {
-    statusEl.innerHTML = `<span class="text-[#C24141]">${escapeHtml(err.message)}</span>`;
+    statusEl.innerHTML = `<div role="alert" class="sc-alert-error">${escapeHtml(err.message)}</div>`;
+  } finally {
+    if (panelBtn) panelBtn.disabled = false;
+    if (emptyBtn) emptyBtn.disabled = false;
   }
 }
 
@@ -1705,22 +1924,59 @@ document.getElementById("authPasswordInput").addEventListener("keydown", e => { 
 document.getElementById("dismissResumeBannerBtn").onclick = () => document.getElementById("readerResumeBanner").classList.add("hidden");
 
 document.getElementById("signOutBtn").onclick = async () => {
-  await api("/api/v1/auth/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
-  currentUser = null;
-  lastReadBookId = null;
-  activeBookId = null;
-  localStorage.removeItem("activeBookId");
-  renderAuthState();
-  await loadBooks();
-  switchView("viewWorkspace");
+  try {
+    await api("/api/v1/auth/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    currentUser = null;
+    lastReadBookId = null;
+    activeBookId = null;
+    localStorage.removeItem("activeBookId");
+    renderAuthState();
+    await loadBooks();
+    switchView("viewWorkspace");
+  } catch (err) {
+    showGlobalError(`Sign out failed: ${err.message}`);
+  }
 };
 
-document.getElementById("uploadCategorySelect").onchange = e => {
-  const showCustom = e.target.value === "__custom__";
-  const inp = document.getElementById("uploadCustomCategoryInput");
-  inp.classList.toggle("hidden", !showCustom);
-  if (showCustom) inp.focus();
-};
+function bindUploadZone(prefix, source) {
+  const fileEl = document.getElementById(prefix ? `${prefix}BookFile` : "bookFile");
+  const dzEl = document.getElementById(prefix ? `${prefix}DropZone` : "dropZone");
+  const nameEl = document.getElementById(prefix ? `${prefix}SelectedFileName` : "selectedFileName");
+  const btnEl = document.getElementById(prefix ? `${prefix}UploadBtn` : "uploadBtn");
+  const catSel = document.getElementById(prefix ? `${prefix}UploadCategorySelect` : "uploadCategorySelect");
+  const customInp = document.getElementById(prefix ? `${prefix}UploadCustomCategoryInput` : "uploadCustomCategoryInput");
+  if (catSel && customInp) {
+    catSel.onchange = e => {
+      const show = e.target.value === "__custom__";
+      customInp.classList.toggle("hidden", !show);
+      if (show) customInp.focus();
+    };
+  }
+  if (fileEl && nameEl) {
+    fileEl.onchange = e => {
+      if (e.target.files.length) nameEl.textContent = e.target.files[0].name;
+    };
+  }
+  if (btnEl && fileEl) {
+    btnEl.onclick = () => uploadSelectedFile(fileEl.files[0], source);
+  }
+  if (dzEl) {
+    dzEl.ondragover = e => { e.preventDefault(); dzEl.classList.add("border-[#E57D5B]"); };
+    dzEl.ondragleave = () => dzEl.classList.remove("border-[#E57D5B]");
+    dzEl.ondrop = e => {
+      e.preventDefault();
+      dzEl.classList.remove("border-[#E57D5B]");
+      if (e.dataTransfer.files.length) uploadSelectedFile(e.dataTransfer.files[0], source);
+    };
+  }
+}
+
+document.getElementById("emptyAuthBtn").onclick = () => openAuthModal("login");
+document.getElementById("retryBootstrapBtn").onclick = () => bootstrapApp();
+document.getElementById("dismissGlobalErrorBtn").onclick = () => clearGlobalError();
+document.getElementById("globalErrorRetryBtn").onclick = () => { if (globalRetryFn) globalRetryFn(); };
+document.getElementById("retryReaderBtn").onclick = () => loadReaderView(false);
+document.getElementById("backToLibraryBtn").onclick = () => switchView("viewWorkspace");
 
 document.getElementById("activeCategorySelect").onchange = async e => {
   if (!activeBookId) return;
@@ -1733,12 +1989,17 @@ document.getElementById("activeCategorySelect").onchange = async e => {
     }
     newCat = typed.trim();
   }
-  await api(`/api/v1/books/${activeBookId}/category`, {
-    method: "PATCH",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({category: newCat})
-  });
-  await loadBooks(activeBookId);
+  try {
+    await api(`/api/v1/books/${activeBookId}/category`, {
+      method: "PATCH",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({category: newCat})
+    });
+    await loadBooks(activeBookId);
+  } catch (err) {
+    showGlobalError(`Could not update category: ${err.message}`);
+    renderActiveBook();
+  }
 };
 
 document.getElementById("navWorkspace").onclick = () => switchView("viewWorkspace");
@@ -1868,28 +2129,23 @@ async function bookmarkPdfPage(pageNum) {
 
 document.getElementById("savePdfPageBtn").onclick = () => bookmarkPdfPage(document.getElementById("pdfPageInput").value);
 
-document.getElementById("bookFile").onchange = e => {
-  if (e.target.files.length) document.getElementById("selectedFileName").textContent = e.target.files[0].name;
-};
-document.getElementById("uploadBtn").onclick = () => uploadSelectedFile(document.getElementById("bookFile").files[0]);
-const dz = document.getElementById("dropZone");
-dz.ondragover = e => { e.preventDefault(); dz.classList.add("border-[#E57D5B]"); };
-dz.ondragleave = () => dz.classList.remove("border-[#E57D5B]");
-dz.ondrop = e => {
-  e.preventDefault();
-  dz.classList.remove("border-[#E57D5B]");
-  if (e.dataTransfer.files.length) uploadSelectedFile(e.dataTransfer.files[0]);
-};
+bindUploadZone("", "panel");
+bindUploadZone("empty", "empty");
 
 document.getElementById("deleteBookBtn").onclick = async () => {
   if (!activeBookId) return;
-  await api(`/api/v1/books/${activeBookId}`, {method: "DELETE"});
-  activeBookId = null;
-  localStorage.removeItem("activeBookId");
-  await loadBooks();
+  try {
+    await api(`/api/v1/books/${activeBookId}`, {method: "DELETE"});
+    activeBookId = null;
+    localStorage.removeItem("activeBookId");
+    await loadBooks();
+  } catch (err) {
+    showGlobalError(`Could not delete book: ${err.message}`);
+  }
 };
 
 async function bootstrapApp() {
+  setWorkspaceUiState("loading");
   try {
     const me = await api("/api/v1/auth/me");
     currentUser = me.user || null;
@@ -1897,6 +2153,7 @@ async function bootstrapApp() {
     lastReadBookId = me.last_read_book ? Number(me.last_read_book.id) : null;
     renderAuthState();
     populateCategorySelect(document.getElementById("uploadCategorySelect"), true, "auto");
+    populateCategorySelect(document.getElementById("emptyUploadCategorySelect"), true, "auto");
     await loadBooks(lastReadBookId);
     if (currentUser && me.last_read_book && me.last_read_book.id) {
       const lb = me.last_read_book;
@@ -1906,9 +2163,9 @@ async function bootstrapApp() {
       document.getElementById("readerResumeBanner").classList.remove("hidden");
       await switchView("viewRead");
     }
-  } catch (_) {
+  } catch (err) {
     renderAuthState();
-    await loadBooks();
+    setWorkspaceUiState("error", err.message || "Could not reach the server.");
   }
 }
 

@@ -47,9 +47,6 @@ CREATE TABLE IF NOT EXISTS books (
     created_at TEXT NOT NULL
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_books_user_hash
-ON books(book_hash, COALESCE(user_id, 0));
-
 CREATE TABLE IF NOT EXISTS chapters (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
@@ -289,10 +286,11 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
         existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
         if col not in existing:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_books_user_hash ON books(book_hash, COALESCE(user_id, 0))")
 
 
-def init_db(db_path: Path | str | None = None, seed: bool = True) -> Path:
-    """Initialize schema and optionally insert the sample 9-chapter DRM-free book."""
+def init_db(db_path: Path | str | None = None, seed: bool = False) -> Path:
+    """Initialize schema and keep library empty unless seed=True is explicitly requested."""
     target = Path(db_path) if db_path else Path(os.environ.get("COMPANION_DB_PATH", DEFAULT_DB_PATH))
     conn = get_connection(target)
     try:
@@ -300,6 +298,8 @@ def init_db(db_path: Path | str | None = None, seed: bool = True) -> Path:
         _ensure_columns(conn)
         if seed:
             seed_sample_book(conn)
+        else:
+            conn.execute("DELETE FROM books WHERE format = 'epub-sample'")
         conn.commit()
     finally:
         conn.close()
