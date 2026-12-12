@@ -16,17 +16,39 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "instance" / "compani
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    last_read_book_id INTEGER,
+    last_read_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS books (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
     author TEXT NOT NULL,
     format TEXT NOT NULL,
-    book_hash TEXT NOT NULL UNIQUE,
+    book_hash TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'General',
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     total_chunks INTEGER NOT NULL DEFAULT 0,
     total_pages INTEGER NOT NULL DEFAULT 0,
     file_path TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_books_user_hash
+ON books(book_hash, COALESCE(user_id, 0));
 
 CREATE TABLE IF NOT EXISTS chapters (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -252,8 +274,10 @@ def get_connection(db_path: Path | str | None = None) -> sqlite3.Connection:
 
 
 def _ensure_columns(conn: sqlite3.Connection) -> None:
-    """Idempotently add new reader-resume columns to existing databases."""
+    """Idempotently add new reader-resume, category, and user columns to existing databases."""
     migrations = [
+        ("books", "category", "TEXT NOT NULL DEFAULT 'General'"),
+        ("books", "user_id", "INTEGER"),
         ("books", "total_pages", "INTEGER NOT NULL DEFAULT 0"),
         ("books", "file_path", "TEXT"),
         ("chapters", "revision_notes_json", "TEXT NOT NULL DEFAULT '[]'"),
@@ -294,8 +318,8 @@ def seed_sample_book(conn: sqlite3.Connection) -> int:
     stale_session = utc_now_iso(offset_hours=-60)
     total_chunks = sum(len(ch["chunks"]) for ch in SEED_CHAPTERS)
     cur = conn.execute(
-        "INSERT INTO books (title, author, format, book_hash, total_chunks, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (title, "Sample Engineering Press", "epub-sample", book_hash, total_chunks, now),
+        "INSERT INTO books (title, author, format, book_hash, category, total_chunks, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (title, "Sample Engineering Press", "epub-sample", book_hash, "Systems & Data", total_chunks, now),
     )
     book_id = int(cur.lastrowid)
 

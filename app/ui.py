@@ -80,6 +80,15 @@ HTML_PAGE = """<!DOCTYPE html>
     .sc-notes-body { max-height: 240px; overflow-y: auto; border-top: 1px solid #F0EAE1; background: #fff; }
     .sc-note-card { border-bottom: 1px solid #F3EFE9; padding: 10px 14px; background: #fff; font-size: 12px; }
     .sc-note-card:last-child { border-bottom: 0; }
+    .sc-cat-bar { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+    .sc-cat-chip { border: 1px solid #EAE5DD; border-radius: 999px; background: #FAF8F5; color: #5A5E65; padding: 5px 11px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .sc-cat-chip.is-active { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .sc-shelf-list { display: flex; flex-direction: column; gap: 8px; max-height: 230px; overflow-y: auto; margin-top: 10px; padding-right: 2px; }
+    .sc-shelf-item { border: 1px solid #ECE7DF; border-radius: 16px; padding: 10px 12px; background: #FCFBF9; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+    .sc-shelf-item:hover { border-color: var(--coral); background: #FFFDFB; }
+    .sc-shelf-item.is-active { border-color: var(--coral); background: #FEF9F3; }
+    .sc-modal-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(24,26,30,.42); backdrop-filter: blur(5px); display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .sc-modal { width: 100%; max-width: 410px; background: #fff; border-radius: 26px; padding: 26px; border: 1px solid #EDE8E0; box-shadow: 0 24px 60px rgba(30,34,40,.22); }
   </style>
 </head>
 <body>
@@ -101,7 +110,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <button id="navRead" class="spring">Read Book</button>
       </nav>
 
-      <div class="flex items-center gap-2.5 text-xs">
+      <div class="flex flex-wrap items-center gap-2 text-xs">
         <span class="sc-safe-pill">
           <span class="w-2 h-2 rounded-full bg-[#54B676]"></span>
           <span id="headerSafeStatus">Spoiler-free · 32%</span>
@@ -110,13 +119,32 @@ HTML_PAGE = """<!DOCTYPE html>
         <button id="deleteBookBtn" title="Remove book from library" class="spring rounded-full bg-white border border-[#E5E1DB] hover:border-[#F1D5D5] text-[#8F918F] hover:text-[#C24141] w-9 h-9 flex items-center justify-center">
           <iconify-icon icon="lucide:trash-2" class="text-sm"></iconify-icon>
         </button>
+        <button id="openAuthBtn" class="spring rounded-full bg-[#30343B] text-white px-3.5 py-2 font-bold flex items-center gap-1.5 border-0">
+          <iconify-icon icon="lucide:user"></iconify-icon>
+          <span>Sign in</span>
+        </button>
+        <div id="userAccountPill" class="hidden flex items-center gap-2 rounded-full bg-white border border-[#E5E1DB] pl-1.5 pr-3 py-1">
+          <span id="userInitialBadge" class="w-6 h-6 rounded-full bg-[#E57D5B] text-white text-[11px] font-extrabold flex items-center justify-center">U</span>
+          <span id="userDisplayLabel" class="font-bold text-[#30343B] max-w-[110px] truncate">Reader</span>
+          <button id="signOutBtn" type="button" class="text-[11px] font-semibold text-[#8F918F] hover:text-[#C24141] border-0 bg-transparent p-0">Sign out</button>
+        </div>
       </div>
     </header>
 
     <!-- View 1: Catch-Up & Q&A -->
     <main id="viewWorkspace" class="sc-main">
+      <div id="guestSyncBanner" class="mb-5 rounded-2xl bg-[#FEF9F3] border border-[#F2E7D8] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2.5 text-[#5A5E65]">
+          <iconify-icon icon="lucide:bookmark-check" class="text-[#E57D5B] text-base shrink-0"></iconify-icon>
+          <span><strong>Sign in</strong> to organize books by category and automatically resume your last read book next time.</span>
+        </div>
+        <button id="bannerAuthBtn" type="button" class="spring rounded-full bg-[#30343B] text-white px-3.5 py-1.5 text-[11px] font-bold border-0">
+          Sign in / Create account
+        </button>
+      </div>
+
       <div class="sc-grid">
-        <!-- Left Rail: Book Card + Library Upload -->
+        <!-- Left Rail: Book Card + Categorized Shelf + Library Upload -->
         <aside class="sc-stack">
           <section class="sc-card-warm soft-shadow">
             <div class="flex items-start justify-between gap-2">
@@ -126,6 +154,10 @@ HTML_PAGE = """<!DOCTYPE html>
                 <p id="cardBookAuthor" class="text-xs text-[#88877F] mt-1"></p>
               </div>
               <span class="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#A69A8A] uppercase" id="cardFormatBadge">EPUB</span>
+            </div>
+            <div class="mt-3 flex items-center justify-between gap-2">
+              <span class="text-[11px] font-semibold text-[#88877F]">Category</span>
+              <select id="activeCategorySelect" aria-label="Active book category" class="sc-select text-[11px] py-1 px-2.5"></select>
             </div>
             <div class="mt-4 flex justify-between text-xs font-semibold">
               <span id="cardChapterTitle" class="truncate max-w-[220px]">Chapter 4</span>
@@ -141,6 +173,15 @@ HTML_PAGE = """<!DOCTYPE html>
           </section>
 
           <section class="sc-card soft-shadow">
+            <div class="flex items-center justify-between gap-2 mb-2.5">
+              <h3 class="archivo font-bold text-base m-0">My books by category</h3>
+              <span id="libraryBookCount" class="rounded-full bg-[#F3EEE7] text-[#5A5E65] px-2.5 py-0.5 text-[10.5px] font-bold">0 books</span>
+            </div>
+            <div id="categoryFilterRow" class="sc-cat-bar"></div>
+            <div id="libraryShelfList" class="sc-shelf-list"></div>
+          </section>
+
+          <section class="sc-card soft-shadow">
             <div class="flex justify-between items-center">
               <h3 class="archivo font-bold text-base m-0">Add a book</h3>
               <iconify-icon icon="lucide:upload-cloud" class="text-[#E57D5B] text-xl"></iconify-icon>
@@ -151,6 +192,11 @@ HTML_PAGE = """<!DOCTYPE html>
               <p id="selectedFileName" class="text-[10px] text-[#9B9993] mt-1">Read inside PageLock &amp; resume anytime</p>
               <input id="bookFile" type="file" class="hidden" accept=".epub,.pdf,.md,.txt,.azw,.kfx">
             </label>
+            <div class="mt-3">
+              <label for="uploadCategorySelect" class="text-[11px] font-semibold text-[#7B7E84] block mb-1">Book category</label>
+              <select id="uploadCategorySelect" class="sc-select w-full max-w-none"></select>
+              <input id="uploadCustomCategoryInput" type="text" maxlength="40" placeholder="Enter custom category (e.g. Finance)" class="hidden mt-2 w-full rounded-full border border-[#E5E1DB] px-3 py-1.5 text-xs outline-none">
+            </div>
             <button id="uploadBtn" class="spring sc-btn-coral mt-3 w-full">Upload &amp; Open Book</button>
             <div id="uploadStatus" class="text-[11px] mt-2.5 font-medium"></div>
           </section>
@@ -268,9 +314,16 @@ HTML_PAGE = """<!DOCTYPE html>
 
     <!-- View 2: Read Book & Resume -->
     <section id="viewRead" class="sc-main hidden" style="max-width: 1360px;">
+      <div id="readerResumeBanner" class="hidden mb-4 rounded-2xl bg-[#E7F5EB] border border-[#BCE2C6] px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-[#2F7A4A] font-semibold">
+        <span id="readerResumeBannerText">Resumed your last read book</span>
+        <button id="dismissResumeBannerBtn" type="button" class="text-[#2F7A4A] hover:text-[#1D5130] border-0 bg-transparent font-bold">Dismiss</button>
+      </div>
       <div class="sc-card-warm soft-shadow mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p class="text-[11px] font-bold uppercase tracking-[.16em] text-[#A69A8A] m-0">Your book</p>
+          <div class="flex items-center gap-2">
+            <p class="text-[11px] font-bold uppercase tracking-[.16em] text-[#A69A8A] m-0">Your book</p>
+            <span id="readerCategoryBadge" class="rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-bold text-[#A69A8A] border border-[#E9E2D8]">General</span>
+          </div>
           <h2 id="readerBookTitle" class="archivo text-xl font-bold mt-1 mb-0">Loading book...</h2>
           <p id="resumeStatusBadge" class="text-xs text-[#398254] font-semibold mt-1 mb-0">Saved bookmark: Ch. 1 · Page 1</p>
         </div>
@@ -360,8 +413,46 @@ HTML_PAGE = """<!DOCTYPE html>
     </section>
   </div>
 
+  <!-- Lightweight Sign In / Create Account Modal -->
+  <div id="authModal" class="sc-modal-backdrop hidden">
+    <div class="sc-modal">
+      <div class="flex items-center justify-between gap-2 mb-4">
+        <div class="flex items-center gap-2 rounded-full bg-[#EFECE7] p-1 text-xs">
+          <button id="authTabLogin" type="button" class="spring rounded-full bg-white text-[#30343B] px-3.5 py-1.5 font-bold border-0">Sign in</button>
+          <button id="authTabRegister" type="button" class="spring rounded-full bg-transparent text-[#6B6E72] px-3.5 py-1.5 font-bold border-0">Create account</button>
+        </div>
+        <button id="closeAuthModalBtn" type="button" class="rounded-full bg-[#F5F2EC] text-[#6B6E72] w-8 h-8 flex items-center justify-center border-0">
+          <iconify-icon icon="lucide:x"></iconify-icon>
+        </button>
+      </div>
+      <h3 id="authModalTitle" class="archivo text-xl font-bold m-0">Sign in to PageLock</h3>
+      <p class="text-xs text-[#7B7E84] mt-1 mb-4">Pick up right where you stopped in your last read book.</p>
+      <div class="space-y-3">
+        <div>
+          <label for="authUsernameInput" class="text-[11px] font-bold text-[#5A5E65] block mb-1">Username or email</label>
+          <input id="authUsernameInput" type="text" placeholder="e.g. karan@example.com" class="w-full rounded-xl border border-[#E5E1DB] px-3 py-2 text-sm outline-none">
+        </div>
+        <div id="authDisplayNameWrap" class="hidden">
+          <label for="authDisplayNameInput" class="text-[11px] font-bold text-[#5A5E65] block mb-1">Your name</label>
+          <input id="authDisplayNameInput" type="text" placeholder="e.g. Karan" class="w-full rounded-xl border border-[#E5E1DB] px-3 py-2 text-sm outline-none">
+        </div>
+        <div>
+          <label for="authPasswordInput" class="text-[11px] font-bold text-[#5A5E65] block mb-1">Password</label>
+          <input id="authPasswordInput" type="password" placeholder="At least 4 characters" class="w-full rounded-xl border border-[#E5E1DB] px-3 py-2 text-sm outline-none">
+        </div>
+        <div id="authErrorBox" class="hidden rounded-xl bg-[#FDF2F2] border border-[#F5D2D2] px-3 py-2 text-xs text-[#B83B3B] font-semibold"></div>
+        <button id="authSubmitBtn" type="button" class="spring sc-btn-coral w-full mt-1">Sign in &amp; Resume Reading</button>
+      </div>
+    </div>
+  </div>
+
 <script>
 let books = [];
+let availableCategories = [];
+let activeCategoryFilter = "All";
+let lastReadBookId = null;
+let currentUser = null;
+let authMode = "login";
 let activeBookId = null;
 let lastQueryId = null;
 let lastCitations = [];
@@ -401,26 +492,170 @@ function shortChapterLabel(ch) {
   return clean.length > 26 ? `${ch.chapter_num}. ${clean.slice(0, 22)}…` : `${ch.chapter_num}. ${clean}`;
 }
 
+function populateCategorySelect(sel, includeAuto = false, currentVal = "General") {
+  if (!sel) return;
+  const presets = availableCategories.length
+    ? availableCategories
+    : ["Programming", "Systems & Data", "AI & ML", "Product & Design", "Science & Math", "Fiction & Literature", "General"];
+  const list = [...presets];
+  if (currentVal && currentVal !== "auto" && !list.includes(currentVal)) list.push(currentVal);
+  sel.innerHTML = "";
+  if (includeAuto) {
+    const autoOpt = document.createElement("option");
+    autoOpt.value = "auto";
+    autoOpt.textContent = "Auto-detect category";
+    sel.appendChild(autoOpt);
+  }
+  list.forEach(cat => {
+    const opt = document.createElement("option");
+    opt.value = cat;
+    opt.textContent = cat;
+    sel.appendChild(opt);
+  });
+  const customOpt = document.createElement("option");
+  customOpt.value = "__custom__";
+  customOpt.textContent = "+ Custom category...";
+  sel.appendChild(customOpt);
+  sel.value = includeAuto ? "auto" : (currentVal || "General");
+}
+
+function renderAuthState() {
+  const openBtn = document.getElementById("openAuthBtn");
+  const pill = document.getElementById("userAccountPill");
+  const banner = document.getElementById("guestSyncBanner");
+  if (currentUser) {
+    if (openBtn) openBtn.classList.add("hidden");
+    if (pill) pill.classList.remove("hidden");
+    if (banner) banner.classList.add("hidden");
+    const name = currentUser.display_name || currentUser.username || "Reader";
+    document.getElementById("userInitialBadge").textContent = name.charAt(0).toUpperCase();
+    document.getElementById("userDisplayLabel").textContent = name;
+  } else {
+    if (openBtn) openBtn.classList.remove("hidden");
+    if (pill) pill.classList.add("hidden");
+    if (banner) banner.classList.remove("hidden");
+  }
+}
+
+function renderCategoryControls() {
+  const row = document.getElementById("categoryFilterRow");
+  if (!row) return;
+  const counts = {};
+  books.forEach(b => {
+    const cat = b.category || "General";
+    counts[cat] = (counts[cat] || 0) + 1;
+  });
+  const usedCats = Object.keys(counts);
+  if (activeCategoryFilter !== "All" && !usedCats.includes(activeCategoryFilter)) {
+    activeCategoryFilter = "All";
+  }
+  const chips = [{label: "All", count: books.length}, ...usedCats.map(c => ({label: c, count: counts[c]}))];
+  row.innerHTML = chips.map(ch => {
+    const isAct = ch.label === activeCategoryFilter;
+    return `<button type="button" onclick="setCategoryFilter('${escapeHtml(ch.label).replace(/'/g, "\\'")}')" class="sc-cat-chip spring ${isAct ? "is-active" : ""}">${escapeHtml(ch.label)} (${ch.count})</button>`;
+  }).join("");
+}
+
+function setCategoryFilter(cat) {
+  activeCategoryFilter = cat || "All";
+  renderCategoryControls();
+  renderLibraryShelf();
+  const visible = getFilteredBooks();
+  if (visible.length && !visible.some(b => b.id === Number(activeBookId))) {
+    selectBook(visible[0].id, false);
+  }
+}
+
+function getFilteredBooks() {
+  if (activeCategoryFilter === "All") return books;
+  return books.filter(b => (b.category || "General") === activeCategoryFilter);
+}
+
+function renderLibraryShelf() {
+  const host = document.getElementById("libraryShelfList");
+  const countEl = document.getElementById("libraryBookCount");
+  if (!host) return;
+  const filtered = getFilteredBooks();
+  if (countEl) countEl.textContent = `${filtered.length} ${filtered.length === 1 ? "book" : "books"}`;
+  if (!filtered.length) {
+    host.innerHTML = `<div class="rounded-2xl bg-[#FCFBF9] border border-[#EEEAE4] p-3 text-xs text-[#88877F]">No books in this category yet. Upload one below or switch filter.</div>`;
+    return;
+  }
+  host.innerHTML = filtered.map(b => {
+    const isAct = Number(b.id) === Number(activeBookId);
+    const isLast = Number(b.id) === Number(lastReadBookId);
+    const pct = Math.round((b.progress && b.progress.current_pct) || 0);
+    const cat = b.category || "General";
+    return `
+      <div class="sc-shelf-item ${isAct ? "is-active" : ""}" onclick="selectBook(${b.id}, false)">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-[#30343B] truncate">${escapeHtml(b.title)}</div>
+            <div class="mt-1 flex flex-wrap items-center gap-1.5">
+              <span class="rounded-full bg-white border border-[#E6DFD5] px-2 py-0.5 text-[10px] font-bold text-[#6E7176]">${escapeHtml(cat)}</span>
+              ${isLast ? `<span class="rounded-full bg-[#E7F5EB] px-2 py-0.5 text-[10px] font-bold text-[#2F7A4A]">Last read</span>` : ""}
+            </div>
+          </div>
+          <button type="button" onclick="event.stopPropagation(); selectBook(${b.id}, true)" title="Resume reading" class="spring rounded-full bg-[#30343B] text-white px-2.5 py-1 text-[10px] font-bold shrink-0 border-0">
+            Resume ${pct}%
+          </button>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+async function selectBook(bookId, openReader = false) {
+  activeBookId = Number(bookId);
+  lastReadBookId = activeBookId;
+  localStorage.setItem("activeBookId", String(activeBookId));
+  const sel = document.getElementById("bookSelect");
+  if (sel) sel.value = String(activeBookId);
+  renderActiveBook();
+  renderLibraryShelf();
+  try {
+    await api("/api/v1/auth/last-book", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({book_id: activeBookId})
+    });
+  } catch (_) {}
+  if (openReader) {
+    await switchView("viewRead");
+  } else if (!document.getElementById("viewRead").classList.contains("hidden")) {
+    await loadReaderView(true);
+  }
+}
+
 async function loadBooks(selectId = null) {
   const data = await api("/api/v1/books");
-  books = data.books;
+  books = data.books || [];
+  availableCategories = data.categories || availableCategories;
+  if (data.last_read_book_id) lastReadBookId = Number(data.last_read_book_id);
+  const upSel = document.getElementById("uploadCategorySelect");
+  if (upSel && !upSel.options.length) populateCategorySelect(upSel, true, "auto");
+
   const sel = document.getElementById("bookSelect");
   sel.innerHTML = "";
   books.forEach(b => {
     const opt = document.createElement("option");
     opt.value = b.id;
-    opt.textContent = b.title;
+    opt.textContent = `${b.title} [${b.category || "General"}]`;
     sel.appendChild(opt);
   });
   if (books.length) {
     const savedId = Number(localStorage.getItem("activeBookId"));
-    activeBookId = selectId || (books.some(b => b.id === activeBookId) ? activeBookId : (books.some(b => b.id === savedId) ? savedId : books[0].id));
+    const preferred = selectId || (books.some(b => b.id === activeBookId) ? activeBookId : (books.some(b => b.id === lastReadBookId) ? lastReadBookId : (books.some(b => b.id === savedId) ? savedId : books[0].id)));
+    activeBookId = Number(preferred);
     localStorage.setItem("activeBookId", String(activeBookId));
     sel.value = activeBookId;
+    renderCategoryControls();
+    renderLibraryShelf();
     renderActiveBook();
   } else {
     activeBookId = null;
     localStorage.removeItem("activeBookId");
+    renderCategoryControls();
+    renderLibraryShelf();
     document.getElementById("headerSafeStatus").textContent = "Library empty";
     document.getElementById("cardBookTitle").textContent = "No books loaded yet";
     document.getElementById("cardBookAuthor").textContent = "Upload a DRM-free PDF, EPUB, or notes file below";
@@ -442,11 +677,13 @@ function renderActiveBook() {
   const chNum = b.progress.current_chapter || 1;
   const pageNum = Number(b.progress.last_page_num || 1);
   const curChObj = b.chapters.find(c => c.chapter_num === chNum);
+  const cat = b.category || "General";
 
   document.getElementById("headerSafeStatus").textContent = `Spoiler-free · Ch. ${chNum} (${pct}%)`;
   document.getElementById("cardBookTitle").textContent = b.title;
   document.getElementById("cardBookAuthor").textContent = b.author;
   document.getElementById("cardFormatBadge").textContent = b.format.toUpperCase();
+  populateCategorySelect(document.getElementById("activeCategorySelect"), false, cat);
   document.getElementById("cardChapterTitle").textContent = curChObj ? curChObj.title : `Chapter ${chNum}`;
   document.getElementById("cardPctText").textContent = `${pct}%`;
   document.getElementById("cardProgressBar").style.width = `${pct}%`;
@@ -1096,6 +1333,7 @@ async function loadReaderView(autoJump = false) {
   const pct = Math.round(prog.current_pct || 0);
 
   document.getElementById("readerBookTitle").textContent = b.title;
+  document.getElementById("readerCategoryBadge").textContent = b.category || "General";
   document.getElementById("readerLockPct").textContent = `${pct}%`;
   const pageText = readerTotalPages ? ` · Page ${savedPageNum} of ${readerTotalPages}` : "";
   document.getElementById("resumeStatusBadge").textContent = `Saved bookmark: Ch. ${prog.current_chapter}${pageText} (${pct}%)`;
@@ -1147,20 +1385,137 @@ async function uploadSelectedFile(file) {
   document.getElementById("selectedFileName").textContent = file.name;
   const statusEl = document.getElementById("uploadStatus");
   statusEl.innerHTML = `<span class="text-[#77756E]">Uploading & indexing "${file.name}"...</span>`;
+  const selCat = document.getElementById("uploadCategorySelect").value;
+  const customCat = document.getElementById("uploadCustomCategoryInput").value.trim();
+  const chosenCategory = selCat === "__custom__" ? (customCat || "General") : selCat;
   try {
     const res = await api("/api/v1/books/raw", {
       method: "POST",
-      headers: {"X-Filename": encodeURIComponent(file.name), "Content-Type": "application/octet-stream"},
+      headers: {
+        "X-Filename": encodeURIComponent(file.name),
+        "X-Book-Category": encodeURIComponent(chosenCategory),
+        "Content-Type": "application/octet-stream"
+      },
       body: file
     });
-    statusEl.innerHTML = `<span class="text-[#398254]">Added "${res.title}". Opening reader...</span>`;
+    statusEl.innerHTML = `<span class="text-[#398254]">Added "${escapeHtml(res.title)}" (${escapeHtml(res.category || "General")}). Opening reader...</span>`;
     localStorage.setItem("activeBookId", String(res.book_id));
+    lastReadBookId = Number(res.book_id);
     await loadBooks(res.book_id);
     switchView("viewRead");
   } catch (err) {
-    statusEl.innerHTML = `<span class="text-[#C24141]">${err.message}</span>`;
+    statusEl.innerHTML = `<span class="text-[#C24141]">${escapeHtml(err.message)}</span>`;
   }
 }
+
+function setAuthTab(mode) {
+  authMode = mode;
+  const isReg = mode === "register";
+  document.getElementById("authDisplayNameWrap").classList.toggle("hidden", !isReg);
+  document.getElementById("authModalTitle").textContent = isReg ? "Create your PageLock account" : "Sign in to PageLock";
+  document.getElementById("authSubmitBtn").textContent = isReg ? "Create account & Start reading" : "Sign in & Resume reading";
+  document.getElementById("authTabLogin").className = !isReg
+    ? "spring rounded-full bg-white text-[#30343B] px-3.5 py-1.5 font-bold border-0"
+    : "spring rounded-full bg-transparent text-[#6B6E72] px-3.5 py-1.5 font-bold border-0";
+  document.getElementById("authTabRegister").className = isReg
+    ? "spring rounded-full bg-white text-[#30343B] px-3.5 py-1.5 font-bold border-0"
+    : "spring rounded-full bg-transparent text-[#6B6E72] px-3.5 py-1.5 font-bold border-0";
+  document.getElementById("authErrorBox").classList.add("hidden");
+}
+
+function openAuthModal(mode = "login") {
+  setAuthTab(mode);
+  document.getElementById("authModal").classList.remove("hidden");
+  document.getElementById("authUsernameInput").focus();
+}
+
+function closeAuthModal() {
+  document.getElementById("authModal").classList.add("hidden");
+}
+
+async function submitAuth() {
+  const btn = document.getElementById("authSubmitBtn");
+  const errBox = document.getElementById("authErrorBox");
+  const username = document.getElementById("authUsernameInput").value.trim();
+  const displayName = document.getElementById("authDisplayNameInput").value.trim();
+  const password = document.getElementById("authPasswordInput").value;
+  errBox.classList.add("hidden");
+  btn.disabled = true;
+  try {
+    const endpoint = authMode === "register" ? "/api/v1/auth/register" : "/api/v1/auth/login";
+    const body = authMode === "register" ? {username, password, display_name: displayName} : {username, password};
+    const res = await api(endpoint, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    });
+    currentUser = res.user;
+    lastReadBookId = res.last_read_book ? Number(res.last_read_book.id) : null;
+    renderAuthState();
+    closeAuthModal();
+    await loadBooks(lastReadBookId);
+    if (res.last_read_book && res.last_read_book.id) {
+      const lb = res.last_read_book;
+      const pageTxt = lb.total_pages ? ` · Page ${lb.last_page_num}` : "";
+      document.getElementById("readerResumeBannerText").textContent =
+        `Welcome back, ${currentUser.display_name || currentUser.username}! Resumed "${lb.title}" at Ch. ${lb.current_chapter}${pageTxt} (${Math.round(lb.current_pct)}%).`;
+      document.getElementById("readerResumeBanner").classList.remove("hidden");
+      await switchView("viewRead");
+    }
+  } catch (err) {
+    errBox.textContent = err.message;
+    errBox.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("openAuthBtn").onclick = () => openAuthModal("login");
+document.getElementById("bannerAuthBtn").onclick = () => openAuthModal("login");
+document.getElementById("closeAuthModalBtn").onclick = () => closeAuthModal();
+document.getElementById("authModal").onclick = e => { if (e.target.id === "authModal") closeAuthModal(); };
+document.getElementById("authTabLogin").onclick = () => setAuthTab("login");
+document.getElementById("authTabRegister").onclick = () => setAuthTab("register");
+document.getElementById("authSubmitBtn").onclick = () => submitAuth();
+document.getElementById("authPasswordInput").addEventListener("keydown", e => { if (e.key === "Enter") submitAuth(); });
+document.getElementById("dismissResumeBannerBtn").onclick = () => document.getElementById("readerResumeBanner").classList.add("hidden");
+
+document.getElementById("signOutBtn").onclick = async () => {
+  await api("/api/v1/auth/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+  currentUser = null;
+  lastReadBookId = null;
+  activeBookId = null;
+  localStorage.removeItem("activeBookId");
+  renderAuthState();
+  await loadBooks();
+  switchView("viewWorkspace");
+};
+
+document.getElementById("uploadCategorySelect").onchange = e => {
+  const showCustom = e.target.value === "__custom__";
+  const inp = document.getElementById("uploadCustomCategoryInput");
+  inp.classList.toggle("hidden", !showCustom);
+  if (showCustom) inp.focus();
+};
+
+document.getElementById("activeCategorySelect").onchange = async e => {
+  if (!activeBookId) return;
+  let newCat = e.target.value;
+  if (newCat === "__custom__") {
+    const typed = window.prompt("Enter category name (e.g. Finance, Architecture):");
+    if (!typed || !typed.trim()) {
+      renderActiveBook();
+      return;
+    }
+    newCat = typed.trim();
+  }
+  await api(`/api/v1/books/${activeBookId}/category`, {
+    method: "PATCH",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({category: newCat})
+  });
+  await loadBooks(activeBookId);
+};
 
 document.getElementById("navWorkspace").onclick = () => switchView("viewWorkspace");
 document.getElementById("navRead").onclick = () => switchView("viewRead");
@@ -1180,10 +1535,7 @@ document.getElementById("toggleRevisionNotesBtn").onclick = () => {
 };
 
 document.getElementById("bookSelect").onchange = e => {
-  activeBookId = Number(e.target.value);
-  localStorage.setItem("activeBookId", String(activeBookId));
-  renderActiveBook();
-  if (!document.getElementById("viewRead").classList.contains("hidden")) loadReaderView(true);
+  selectBook(Number(e.target.value), false);
 };
 
 document.getElementById("chapterSelect").onchange = e => setProgress(e.target.value, "pill");
@@ -1285,7 +1637,30 @@ document.getElementById("deleteBookBtn").onclick = async () => {
   await loadBooks();
 };
 
-loadBooks();
+async function bootstrapApp() {
+  try {
+    const me = await api("/api/v1/auth/me");
+    currentUser = me.user || null;
+    availableCategories = me.categories || [];
+    lastReadBookId = me.last_read_book ? Number(me.last_read_book.id) : null;
+    renderAuthState();
+    populateCategorySelect(document.getElementById("uploadCategorySelect"), true, "auto");
+    await loadBooks(lastReadBookId);
+    if (currentUser && me.last_read_book && me.last_read_book.id) {
+      const lb = me.last_read_book;
+      const pageTxt = lb.total_pages ? ` · Page ${lb.last_page_num}` : "";
+      document.getElementById("readerResumeBannerText").textContent =
+        `Signed in as ${currentUser.display_name || currentUser.username} · Resumed "${lb.title}" at Ch. ${lb.current_chapter}${pageTxt}.`;
+      document.getElementById("readerResumeBanner").classList.remove("hidden");
+      await switchView("viewRead");
+    }
+  } catch (_) {
+    renderAuthState();
+    await loadBooks();
+  }
+}
+
+bootstrapApp();
 </script>
 </body>
 </html>

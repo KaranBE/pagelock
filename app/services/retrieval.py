@@ -474,10 +474,10 @@ def update_progress(
     conn.execute(
         """
         UPDATE progress_state
-        SET current_chapter = ?, current_pct = ?, last_chunk_id = ?, last_page_num = ?, updated_at = ?
+        SET current_chapter = ?, current_pct = ?, last_chunk_id = ?, last_page_num = ?, last_session_at = ?, updated_at = ?
         WHERE book_id = ?
         """,
-        (ch_num, pct, resolved_chunk_id, resolved_page, now, book_id),
+        (ch_num, pct, resolved_chunk_id, resolved_page, now, now, book_id),
     )
     log_event(
         conn,
@@ -506,7 +506,7 @@ def update_progress(
 def get_book_reader_payload(conn: sqlite3.Connection, book_id: int) -> dict[str, Any]:
     """Return ordered chapters, chunks, and saved stopping bookmark so reader resumes cleanly."""
     book = conn.execute(
-        "SELECT id, title, author, format, total_chunks, total_pages, file_path FROM books WHERE id = ?",
+        "SELECT id, title, author, category, format, total_chunks, total_pages, file_path FROM books WHERE id = ?",
         (book_id,),
     ).fetchone()
     if not book:
@@ -537,6 +537,7 @@ def get_book_reader_payload(conn: sqlite3.Connection, book_id: int) -> dict[str,
             "id": int(book["id"]),
             "title": book["title"],
             "author": book["author"],
+            "category": book["category"] or "General",
             "format": book["format"],
             "total_chunks": int(book["total_chunks"]),
             "total_pages": int(book["total_pages"] or 0),

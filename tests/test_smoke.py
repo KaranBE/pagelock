@@ -161,6 +161,8 @@ class KindleCompanionSmokeTests(unittest.TestCase):
             "Read Book",
             "Open &amp; Resume Reading",
             "Bookmark This Page",
+            "My books by category",
+            "Sign in",
             "pdfReaderPane",
             "/api/v1/books",
         ):
@@ -406,6 +408,99 @@ class KindleCompanionSmokeTests(unittest.TestCase):
                 os.environ.pop("GEMINI_API_KEY", None)
             else:
                 os.environ["GEMINI_API_KEY"] = prev_key
+
+    def test_book_categories_and_signin_resumes_last_read_book(self) -> None:
+        # 1) Register user A
+        s_reg, reg = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/auth/register",
+            {"username": "karan@example.com", "password": "secret", "display_name": "Karan"},
+        )
+        self.assertEqual(s_reg, 201)
+        tok_a = reg["session_token"]
+
+        # 2) Upload Book 1 (auto-categorized as Programming) and Book 2 (explicit custom category)
+        py_md = "# Chapter 1 Strings\nPython cookbook recipe for re.split and slicing.\n".encode("utf-8")
+        _, up1 = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/books",
+            {"filename": "python_recipes.md", "content_base64": base64.b64encode(py_md).decode()},
+            session_token=tok_a,
+        )
+        self.assertEqual(up1["category"], "Programming")
+        b1 = up1["book_id"]
+
+        notes_md = "# Chapter 1 Funnel\nActivation and retention cohort notes.\n# Chapter 2 Pricing\nTiered plans.\n".encode("utf-8")
+        _, up2 = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/books",
+            {
+                "filename": "growth_notes.md",
+                "content_base64": base64.b64encode(notes_md).decode(),
+                "category": "Growth Strategy",
+            },
+            session_token=tok_a,
+        )
+        self.assertEqual(up2["category"], "Growth Strategy")
+        b2 = up2["book_id"]
+
+        # 3) Category filter & PATCH re-categorize
+        _, filtered = handle_api(self.conn, "GET", "/api/v1/books?category=Programming", session_token=tok_a)
+        self.assertEqual([b["id"] for b in filtered["books"]], [b1])
+        s_cat, patched = handle_api(
+            self.conn,
+            "PATCH",
+            f"/api/v1/books/{b2}/category",
+            {"category": "Product & Design"},
+            session_token=tok_a,
+        )
+        self.assertEqual(s_cat, 200)
+        self.assertEqual(patched["category"], "Product & Design")
+
+        # 4) Read Book 1 and bookmark it -> becomes last read book even though Book 2 was uploaded later
+        _, r1 = handle_api(self.conn, "GET", f"/api/v1/books/{b1}/read", session_token=tok_a)
+        c1_id = r1["chunks"][0]["id"]
+        handle_api(
+            self.conn,
+            "POST",
+            f"/api/v1/books/{b1}/progress",
+            {"chunk_id": c1_id, "input_mode": "reader_stop"},
+            session_token=tok_a,
+        )
+
+        # Logout, then sign back in -> last_read_book points straight to Book 1 + exact bookmark
+        handle_api(self.conn, "POST", "/api/v1/auth/logout", {}, session_token=tok_a)
+        s_me_out, me_out = handle_api(self.conn, "GET", "/api/v1/auth/me", session_token=tok_a)
+        self.assertEqual(s_me_out, 200)
+        self.assertFalse(me_out["authenticated"])
+
+        s_login, login_res = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/auth/login",
+            {"username": "karan@example.com", "password": "secret"},
+        )
+        self.assertEqual(s_login, 200)
+        self.assertIsNotNone(login_res["last_read_book"])
+        self.assertEqual(login_res["last_read_book"]["id"], b1)
+        self.assertEqual(login_res["last_read_book"]["category"], "Programming")
+        self.assertEqual(login_res["last_read_book"]["last_chunk_id"], c1_id)
+
+        # 5) User B cannot see or mutate User A's private books
+        _, reg_b = handle_api(
+            self.conn,
+            "POST",
+            "/api/v1/auth/register",
+            {"username": "other@example.com", "password": "secret"},
+        )
+        tok_b = reg_b["session_token"]
+        _, list_b = handle_api(self.conn, "GET", "/api/v1/books", session_token=tok_b)
+        self.assertNotIn(b1, [b["id"] for b in list_b["books"]])
+        s_del_b, _ = handle_api(self.conn, "DELETE", f"/api/v1/books/{b1}", session_token=tok_b)
+        self.assertEqual(s_del_b, 404)
 
 
 if __name__ == "__main__":

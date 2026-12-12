@@ -7,12 +7,28 @@ import json
 import re
 import sqlite3
 import time
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, unquote
 
 from app.db import get_connection, init_db, utc_now_iso
-from app.services.ingest import IngestionError, ingest_uploaded_book
+from app.services.auth import (
+    SESSION_COOKIE_NAME,
+    get_last_read_book,
+    get_session_user,
+    login_user,
+    logout_session,
+    register_user,
+    touch_last_read_book,
+)
+from app.services.ingest import (
+    BOOK_CATEGORIES,
+    IngestionError,
+    ingest_uploaded_book,
+    normalize_category,
+)
 from app.services.llm import synthesize_answer
 from app.services.notes import parse_and_filter_notes
 from app.services.retrieval import (
@@ -26,17 +42,102 @@ from app.services.telemetry import list_events, log_event
 from app.ui import HTML_PAGE
 
 
+def _get_accessible_book(conn: sqlite3.Connection, book_id: int, user_id: int | None) -> sqlite3.Row | None:
+    """Return book row if accessible to the active user (own book or shared sample)."""
+    if user_id is not None:
+        return conn.execute(
+            "SELECT * FROM books WHERE id = ? AND (user_id = ? OR user_id IS NULL)",
+            (book_id, int(user_id)),
+        ).fetchone()
+    return conn.execute("SELECT * FROM books WHERE id = ? AND user_id IS NULL", (book_id,)).fetchone()
+
+
 def handle_api(
     conn: sqlite3.Connection,
     method: str,
     path: str,
     body: dict[str, Any] | None = None,
+    *,
+    session_token: str | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Route REST /api/v1 requests cleanly; returns (http_status, json_payload)."""
     payload = body or {}
+    clean_path, _, query_str = path.partition("?")
+    query_params = parse_qs(query_str) if query_str else {}
 
-    if method == "GET" and path == "/api/v1/books":
-        books_rows = conn.execute("SELECT * FROM books ORDER BY id ASC").fetchall()
+    session_user = get_session_user(conn, session_token)
+    user_id = int(session_user["id"]) if session_user else None
+
+    if method == "GET" and clean_path == "/api/v1/auth/me":
+        return 200, {
+            "authenticated": bool(session_user),
+            "user": session_user,
+            "last_read_book": get_last_read_book(conn, user_id),
+            "categories": BOOK_CATEGORIES,
+        }
+
+    if method == "POST" and clean_path == "/api/v1/auth/register":
+        try:
+            user, tok = register_user(
+                conn,
+                str(payload.get("username", "")),
+                str(payload.get("password", "")),
+                display_name=payload.get("display_name"),
+            )
+            return 201, {
+                "user": user,
+                "session_token": tok,
+                "last_read_book": get_last_read_book(conn, int(user["id"])),
+            }
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+
+    if method == "POST" and clean_path == "/api/v1/auth/login":
+        try:
+            user, tok = login_user(
+                conn,
+                str(payload.get("username", "")),
+                str(payload.get("password", "")),
+            )
+            return 200, {
+                "user": user,
+                "session_token": tok,
+                "last_read_book": get_last_read_book(conn, int(user["id"])),
+            }
+        except ValueError as exc:
+            return 401, {"error": str(exc)}
+
+    if method == "POST" and clean_path == "/api/v1/auth/logout":
+        logout_session(conn, session_token)
+        return 200, {"logged_out": True}
+
+    if method == "POST" and clean_path == "/api/v1/auth/last-book":
+        try:
+            book_id = int(payload["book_id"])
+        except (KeyError, TypeError, ValueError):
+            return 400, {"error": "book_id is required."}
+        if not _get_accessible_book(conn, book_id, user_id):
+            return 404, {"error": f"Book {book_id} not found."}
+        touch_last_read_book(conn, user_id, book_id)
+        conn.commit()
+        return 200, {"last_read_book": get_last_read_book(conn, user_id)}
+
+    if method == "GET" and clean_path == "/api/v1/books":
+        cat_filter = (query_params.get("category", [""])[0] or "").strip()
+        if user_id is not None:
+            all_rows = conn.execute(
+                "SELECT * FROM books WHERE (user_id = ? OR user_id IS NULL) ORDER BY id ASC",
+                (user_id,),
+            ).fetchall()
+        else:
+            all_rows = conn.execute("SELECT * FROM books WHERE user_id IS NULL ORDER BY id ASC").fetchall()
+
+        available_categories = list(dict.fromkeys([*BOOK_CATEGORIES, *[(r["category"] or "General") for r in all_rows]]))
+        books_rows = (
+            [r for r in all_rows if (r["category"] or "General").lower() == cat_filter.lower()]
+            if cat_filter and cat_filter.lower() != "all"
+            else all_rows
+        )
         books = []
         for b in books_rows:
             bid = int(b["id"])
@@ -56,29 +157,51 @@ def handle_api(
             books.append(
                 {
                     **dict(b),
+                    "category": b["category"] or "General",
                     "progress": dict(prog) if prog else {"current_chapter": 1, "current_pct": 0.0},
                     "chapters": chapters,
                     "suggestions": build_book_suggestions(conn, bid),
                 }
             )
-        return 200, {"books": books}
+        last_read = get_last_read_book(conn, user_id)
+        return 200, {
+            "books": books,
+            "categories": available_categories,
+            "last_read_book_id": last_read["id"] if last_read else None,
+        }
 
-    if method == "POST" and path == "/api/v1/books":
+    if method == "POST" and clean_path == "/api/v1/books":
         filename = str(payload.get("filename", "")).strip()
         b64 = str(payload.get("content_base64", "")).strip()
         if not filename or not b64:
             return 400, {"error": "Both filename and content_base64 are required."}
         try:
             raw = base64.b64decode(b64, validate=True)
-            result = ingest_uploaded_book(conn, filename, raw)
+            result = ingest_uploaded_book(
+                conn,
+                filename,
+                raw,
+                category=payload.get("category"),
+                user_id=user_id,
+            )
             return 201, result
         except (IngestionError, ValueError) as exc:
             return 400, {"error": str(exc)}
 
-    m = re.fullmatch(r"/api/v1/books/(\d+)", path)
+    m_cat = re.fullmatch(r"/api/v1/books/(\d+)/category", clean_path)
+    if method == "PATCH" and m_cat:
+        book_id = int(m_cat.group(1))
+        if not _get_accessible_book(conn, book_id, user_id):
+            return 404, {"error": f"Book {book_id} not found."}
+        new_cat = normalize_category(payload.get("category"))
+        conn.execute("UPDATE books SET category = ? WHERE id = ?", (new_cat, book_id))
+        conn.commit()
+        return 200, {"book_id": book_id, "category": new_cat}
+
+    m = re.fullmatch(r"/api/v1/books/(\d+)", clean_path)
     if method == "DELETE" and m:
         book_id = int(m.group(1))
-        row = conn.execute("SELECT file_path FROM books WHERE id = ?", (book_id,)).fetchone()
+        row = _get_accessible_book(conn, book_id, user_id)
         if not row:
             return 404, {"error": f"Book {book_id} not found."}
         if row["file_path"]:
@@ -89,18 +212,23 @@ def handle_api(
         conn.commit()
         return 200, {"deleted": book_id}
 
-    m = re.fullmatch(r"/api/v1/books/(\d+)/read", path)
+    m = re.fullmatch(r"/api/v1/books/(\d+)/read", clean_path)
     if method == "GET" and m:
         book_id = int(m.group(1))
+        if not _get_accessible_book(conn, book_id, user_id):
+            return 404, {"error": f"Book {book_id} not found."}
         try:
-            return 200, get_book_reader_payload(conn, book_id)
+            res_read = get_book_reader_payload(conn, book_id)
+            touch_last_read_book(conn, user_id, book_id)
+            conn.commit()
+            return 200, res_read
         except ValueError as exc:
             return 404, {"error": str(exc)}
 
-    m = re.fullmatch(r"/api/v1/books/(\d+)/progress", path)
+    m = re.fullmatch(r"/api/v1/books/(\d+)/progress", clean_path)
     if method == "POST" and m:
         book_id = int(m.group(1))
-        if not conn.execute("SELECT id FROM books WHERE id = ?", (book_id,)).fetchone():
+        if not _get_accessible_book(conn, book_id, user_id):
             return 404, {"error": f"Book {book_id} not found."}
         try:
             res = update_progress(
@@ -111,13 +239,17 @@ def handle_api(
                 page_num=payload.get("page_num"),
                 chunk_id=payload.get("chunk_id"),
             )
+            touch_last_read_book(conn, user_id, book_id)
+            conn.commit()
             return 200, res
         except ValueError as exc:
             return 400, {"error": str(exc)}
 
-    m = re.fullmatch(r"/api/v1/books/(\d+)/toc", path)
+    m = re.fullmatch(r"/api/v1/books/(\d+)/toc", clean_path)
     if method == "PATCH" and m:
         book_id = int(m.group(1))
+        if not _get_accessible_book(conn, book_id, user_id):
+            return 404, {"error": f"Book {book_id} not found."}
         try:
             res = update_toc_boundary(
                 conn,
@@ -129,16 +261,17 @@ def handle_api(
         except (KeyError, ValueError) as exc:
             return 400, {"error": str(exc)}
 
-    m = re.fullmatch(r"/api/v1/books/(\d+)/query", path)
+    m = re.fullmatch(r"/api/v1/books/(\d+)/query", clean_path)
     if method == "POST" and m:
         book_id = int(m.group(1))
         query_text = str(payload.get("query", "")).strip()
         if not query_text:
             return 400, {"error": "Query text cannot be empty."}
-        book = conn.execute("SELECT title, book_hash FROM books WHERE id = ?", (book_id,)).fetchone()
+        book = _get_accessible_book(conn, book_id, user_id)
         prog = conn.execute("SELECT current_chapter, current_pct FROM progress_state WHERE book_id = ?", (book_id,)).fetchone()
         if not book or not prog:
             return 404, {"error": f"Book {book_id} not found."}
+        touch_last_read_book(conn, user_id, book_id)
 
         current_pct = float(prog["current_pct"])
         current_ch = int(prog["current_chapter"])
@@ -248,10 +381,25 @@ def make_handler(db_path: Path | None = None):
                 return
             self._dispatch("GET")
 
+        def _session_token(self) -> str | None:
+            hdr_tok = (self.headers.get("X-Session-Token") or "").strip()
+            if hdr_tok:
+                return hdr_tok
+            raw_cookie = self.headers.get("Cookie", "")
+            if not raw_cookie:
+                return None
+            jar = SimpleCookie()
+            jar.load(raw_cookie)
+            morsel = jar.get(SESSION_COOKIE_NAME)
+            return morsel.value if morsel else None
+
         def _serve_book_file(self, book_id: int) -> None:
+            tok = self._session_token()
             conn = get_connection(db_path)
             try:
-                row = conn.execute("SELECT format, file_path FROM books WHERE id = ?", (book_id,)).fetchone()
+                sess_user = get_session_user(conn, tok)
+                uid = int(sess_user["id"]) if sess_user else None
+                row = _get_accessible_book(conn, book_id, uid)
             finally:
                 conn.close()
             if not row or not row["file_path"] or not Path(row["file_path"]).exists():
@@ -297,17 +445,19 @@ def make_handler(db_path: Path | None = None):
             self._dispatch("POST")
 
         def _handle_raw_upload(self) -> None:
-            from urllib.parse import unquote
-
             length = int(self.headers.get("Content-Length", "0") or 0)
             raw_body = self.rfile.read(length) if length > 0 else b""
             filename = unquote(self.headers.get("X-Filename", "")).strip()
+            category = unquote(self.headers.get("X-Book-Category", "")).strip() or None
             if not filename or not raw_body:
                 self._send_json(400, {"error": "Both X-Filename header and file body are required."})
                 return
+            tok = self._session_token()
             conn = get_connection(db_path)
             try:
-                res = ingest_uploaded_book(conn, filename, raw_body)
+                sess_user = get_session_user(conn, tok)
+                uid = int(sess_user["id"]) if sess_user else None
+                res = ingest_uploaded_book(conn, filename, raw_body, category=category, user_id=uid)
                 self._send_json(201, res)
             except (IngestionError, ValueError) as exc:
                 self._send_json(400, {"error": str(exc)})
@@ -324,12 +474,23 @@ def make_handler(db_path: Path | None = None):
             length = int(self.headers.get("Content-Length", "0") or 0)
             raw_body = self.rfile.read(length) if length > 0 else b""
             body = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            tok = self._session_token()
+            clean_path = self.path.split("?")[0]
             conn = get_connection(db_path)
             try:
-                status, payload = handle_api(conn, method, self.path.split("?")[0], body)
+                status, payload = handle_api(conn, method, self.path, body, session_token=tok)
             finally:
                 conn.close()
-            self._send_json(status, payload)
+            extra_headers: dict[str, str] = {}
+            if clean_path in {"/api/v1/auth/register", "/api/v1/auth/login"} and status < 400 and payload.get("session_token"):
+                extra_headers["Set-Cookie"] = (
+                    f"{SESSION_COOKIE_NAME}={payload['session_token']}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+                )
+            elif clean_path == "/api/v1/auth/logout" and status < 400:
+                extra_headers["Set-Cookie"] = (
+                    f"{SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+                )
+            self._send_json(status, payload, extra_headers=extra_headers)
 
         def _send_html(self, status: int, html: str) -> None:
             data = html.encode("utf-8")
@@ -339,11 +500,13 @@ def make_handler(db_path: Path | None = None):
             self.end_headers()
             self.wfile.write(data)
 
-        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        def _send_json(self, status: int, payload: dict[str, Any], extra_headers: dict[str, str] | None = None) -> None:
             data = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
+            for hk, hv in (extra_headers or {}).items():
+                self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(data)
 

@@ -18,12 +18,53 @@ from xml.etree import ElementTree as ET
 from pypdf import PdfReader
 
 from app.db import utc_now_iso
+from app.services.auth import touch_last_read_book
 from app.services.notes import build_chapter_revision_notes
 from app.services.telemetry import log_event
 
 SUPPORTED_EXTENSIONS = {".epub", ".pdf", ".md", ".txt"}
 DRM_EXTENSIONS = {".azw", ".azw3", ".kfx", ".acsm"}
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+BOOK_CATEGORIES = [
+    "Programming",
+    "Systems & Data",
+    "AI & ML",
+    "Product & Design",
+    "Science & Math",
+    "Fiction & Literature",
+    "General",
+]
+
+
+def normalize_category(raw: str | None) -> str:
+    """Clean custom or preset category labels to <=40 chars, defaulting to General."""
+    val = re.sub(r"\s+", " ", (raw or "")).strip()
+    if not val or val.lower() == "auto":
+        return "General"
+    for preset in BOOK_CATEGORIES:
+        if val.lower() == preset.lower():
+            return preset
+    return val[:40]
+
+
+def infer_book_category(title: str, chapters: list[dict[str, Any]]) -> str:
+    """Heuristically assign a sensible shelf category from title + opening text."""
+    excerpt = " ".join(
+        str(ch["chunks"][0][0]) for ch in chapters[:3] if ch.get("chunks")
+    )[:1500]
+    blob = f"{title} {excerpt}".lower()
+    rules = [
+        ("AI & ML", ("machine learning", "deep learning", "neural", "llm", "transformer", "generative ai", "artificial intelligence", "nlp")),
+        ("Systems & Data", ("distributed", "database", "storage", "raft", "quorum", "wal", "kernel", "operating system", "architecture", "microservice", "kubernetes")),
+        ("Programming", ("python", "javascript", "typescript", "rust", "golang", "java ", "c++", "cookbook", "algorithm", "data structure", "function", "def ", "class ")),
+        ("Product & Design", ("product management", "user experience", "design", "usability", "roadmap", "figma", "wireframe")),
+        ("Science & Math", ("calculus", "linear algebra", "probability", "statistics", "physics", "biology", "theorem")),
+        ("Fiction & Literature", ("novel", "chapter one", "story", "mystery", "fantasy", "fiction")),
+    ]
+    for cat, kws in rules:
+        if any(kw in blob for kw in kws):
+            return cat
+    return "General"
 
 
 class IngestionError(ValueError):
@@ -521,6 +562,8 @@ def ingest_uploaded_book(
     raw_bytes: bytes,
     *,
     replace_existing: bool = False,
+    category: str | None = None,
+    user_id: int | None = None,
 ) -> dict[str, Any]:
     """Validate, parse, chunk, progress-stamp, and persist a DRM-free book."""
     t0 = time.monotonic()
@@ -543,10 +586,27 @@ def ingest_uploaded_book(
     else:
         title, author, chapters = _parse_text_bytes(raw_bytes, stem)
 
+    raw_cat = (category or "").strip()
+    resolved_category = (
+        normalize_category(raw_cat)
+        if raw_cat and raw_cat.lower() != "auto"
+        else infer_book_category(title, chapters)
+    )
+
     book_hash = hashlib.sha256(raw_bytes).hexdigest()[:16]
-    existing = conn.execute("SELECT id, title FROM books WHERE book_hash = ?", (book_hash,)).fetchone()
+    existing = conn.execute(
+        "SELECT id, title, category FROM books WHERE book_hash = ? AND COALESCE(user_id, 0) = COALESCE(?, 0)",
+        (book_hash, user_id),
+    ).fetchone()
     if existing and not replace_existing:
-        return {"book_id": int(existing["id"]), "title": existing["title"], "duplicate": True}
+        touch_last_read_book(conn, user_id, int(existing["id"]))
+        conn.commit()
+        return {
+            "book_id": int(existing["id"]),
+            "title": existing["title"],
+            "category": existing["category"] or resolved_category,
+            "duplicate": True,
+        }
 
     now = utc_now_iso()
 
@@ -556,7 +616,8 @@ def ingest_uploaded_book(
     if db_file:
         uploads_dir = Path(db_file).parent / "uploads"
         uploads_dir.mkdir(parents=True, exist_ok=True)
-        target_file = uploads_dir / f"{book_hash}{ext}"
+        owner_tag = f"u{user_id}_" if user_id is not None else ""
+        target_file = uploads_dir / f"{owner_tag}{book_hash}{ext}"
         target_file.write_bytes(raw_bytes)
         saved_file_path = str(target_file)
 
@@ -568,20 +629,20 @@ def ingest_uploaded_book(
             conn, book_id, chapters
         )
         conn.execute(
-            "UPDATE books SET title = ?, author = ?, total_chunks = ?, total_pages = ?, file_path = COALESCE(?, file_path) WHERE id = ?",
-            (title, author, total_chunks, total_pages, saved_file_path, book_id),
+            "UPDATE books SET title = ?, author = ?, category = ?, total_chunks = ?, total_pages = ?, file_path = COALESCE(?, file_path) WHERE id = ?",
+            (title, author, resolved_category, total_chunks, total_pages, saved_file_path, book_id),
         )
         conn.execute(
-            "UPDATE progress_state SET current_chapter = 1, current_pct = ?, last_chunk_id = ?, last_page_num = 1, updated_at = ? WHERE book_id = ?",
-            (first_chunk_end, first_chunk_id, now, book_id),
+            "UPDATE progress_state SET current_chapter = 1, current_pct = ?, last_chunk_id = ?, last_page_num = 1, last_session_at = ?, updated_at = ? WHERE book_id = ?",
+            (first_chunk_end, first_chunk_id, now, now, book_id),
         )
     else:
         cur = conn.execute(
             """
-            INSERT INTO books (title, author, format, book_hash, total_chunks, total_pages, file_path, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO books (title, author, format, book_hash, category, user_id, total_chunks, total_pages, file_path, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (title, author, ext.lstrip("."), book_hash, 0, total_pages, saved_file_path, now),
+            (title, author, ext.lstrip("."), book_hash, resolved_category, user_id, 0, total_pages, saved_file_path, now),
         )
         book_id = int(cur.lastrowid)
         total_chunks, code_chunks, ch_count, first_chunk_id, first_chunk_end = _persist_book_contents(
@@ -596,6 +657,7 @@ def ingest_uploaded_book(
             (book_id, 1, first_chunk_end, first_chunk_id, 1, now, now),
         )
 
+    touch_last_read_book(conn, user_id, book_id)
     ingest_ms = int((time.monotonic() - t0) * 1000)
     log_event(
         conn,
@@ -603,6 +665,7 @@ def ingest_uploaded_book(
         {
             "book_hash": book_hash,
             "file_type": ext.lstrip("."),
+            "category": resolved_category,
             "ingest_ms": ingest_ms,
             "chunk_count": total_chunks,
             "total_pages": total_pages,
@@ -614,6 +677,7 @@ def ingest_uploaded_book(
     return {
         "book_id": book_id,
         "title": title,
+        "category": resolved_category,
         "format": ext.lstrip("."),
         "chapters": ch_count,
         "total_chunks": total_chunks,
